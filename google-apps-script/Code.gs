@@ -229,6 +229,12 @@ function doPost(e) {
       if (body.action !== "priceList" && body.action !== "priceGetFile" && body.action !== "priceFile") lock.waitLock(25000);
       return json_(price_(body, who));
     }
+    // 電腦版：比價下單（只有管理員）
+    if (/^po[A-Z]/.test(String(body.action))) {
+      if (!auth.admin) return json_({ ok: false, error: "只有管理員可以比價下單" });
+      if (body.action !== "poList") lock.waitLock(25000);
+      return json_(po_(body, who));
+    }
     if (/^ship/.test(String(body.action))) {
       if (!auth.admin) return json_({ ok: false, error: "只有管理員可以做出貨核對" });
       if (body.action !== "shipList" && body.action !== "shipImg") lock.waitLock(25000);
@@ -959,6 +965,81 @@ function price_(body, who) {
     if (n <= 10) { for (var j = all2.length - 1; j >= 0; j--) if (ids[String(all2[j][0])]) sh.deleteRow(j + 2); }
     else { sh.getRange(2, 1, all2.length, PRICE_HEAD.length).clearContent(); priceWrite_(sh, 2, keep); }
     return { ok: true, deleted: n };
+  }
+  return { ok: false, error: "未知的動作" };
+}
+
+// ---------- 電腦版：比價下單（只有管理員） ----------
+// 每張叫料單一列「採購下單」：每個品項選哪家廠商、比價單價、議價單價；另外攤平寫一份「採購明細」給帳單核對用。
+var SH_PO = "採購下單";
+var PO_HEAD = ["叫料單ID", "單號", "工地", "狀態", "下單廠商", "下單日期", "預定送貨", "比價金額（未稅）", "下單金額（未稅）", "採購人", "更新時間", "備註", "明細（程式用）"];
+var SH_POL = "採購明細";
+var POL_HEAD = ["叫料單ID", "單號", "工地", "廠商", "下單日期", "預定送貨", "品名規格", "單位", "數量", "比價單價", "議價單價", "金額（未稅）", "比價排名", "改選原因", "價目表品項", "採購人", "更新時間"];
+function poSheet_() { return ensureSheet_(book_(), SH_PO, PO_HEAD); }
+function poRows_(sh) {
+  var n = sh.getLastRow() - 1;
+  return n > 0 ? sh.getRange(2, 1, n, PO_HEAD.length).getValues() : [];
+}
+function poRec_(r) {
+  var lines = {};
+  try { lines = JSON.parse(r[12] || "{}"); } catch (e) {}
+  var t = function (v) { return v instanceof Date ? Utilities.formatDate(v, "Asia/Taipei", "yyyy-MM-dd HH:mm") : String(v); };
+  return { id: String(r[0]), no: String(r[1]), site: String(r[2]), status: String(r[3]), vendors: String(r[4]),
+    date: t(r[5]), due: t(r[6]), quoted: r[7] === "" ? "" : +r[7], total: r[8] === "" ? "" : +r[8], who: String(r[9]), at: t(r[10]), note: String(r[11]), lines: lines };
+}
+function polWrite_(id, no, site, rec, who, now) {
+  var sh = ensureSheet_(book_(), SH_POL, POL_HEAD);
+  var n = sh.getLastRow() - 1;
+  if (n > 0) {
+    var ids = sh.getRange(2, 1, n, 1).getValues();
+    for (var i = n - 1; i >= 0; i--) if (String(ids[i][0]) === String(id)) sh.deleteRow(i + 2);
+  }
+  if (rec.status !== "已下單") return;
+  var rows = [];
+  Object.keys(rec.lines || {}).forEach(function (k) {
+    var l = rec.lines[k] || {};
+    if (!l.v) return;
+    var p = l.p !== "" && l.p != null ? +l.p : (l.q !== "" && l.q != null ? +l.q : "");
+    var amt = p === "" || !(+l.qty) ? "" : Math.round(p * (+l.qty) * 100) / 100;
+    rows.push([id, no, site, l.v, rec.date || "", rec.due || "", l.name || "", l.unit || "", l.qty == null ? "" : l.qty,
+      l.q == null ? "" : l.q, l.p == null ? "" : l.p, amt, l.rank || "", l.why || "", l.k || "", who, now]);
+  });
+  if (rows.length) {
+    var r0 = sh.getLastRow() + 1;
+    sh.getRange(r0, 1, rows.length, 8).setNumberFormat("@");
+    sh.getRange(r0, 1, rows.length, POL_HEAD.length).setValues(rows);
+  }
+}
+function po_(body, who) {
+  var sh = poSheet_(), now = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm");
+  if (body.action === "poList") {
+    var all = {};
+    poRows_(sh).forEach(function (r) { if (r[0]) { var x = poRec_(r); all[x.id] = x; } });
+    return { ok: true, pos: all };
+  }
+  var id = String(body.id || "");
+  if (!id) return { ok: false, error: "缺少叫料單" };
+  var rows = poRows_(sh), row = 0, r = null;
+  for (var i = 0; i < rows.length; i++) if (String(rows[i][0]) === id) { row = i + 2; r = rows[i]; break; }
+  if (body.action === "poSave") {
+    var st = String(body.status || "比價中");
+    var lines = body.lines || {};
+    var vs = {};
+    Object.keys(lines).forEach(function (k) { if (lines[k] && lines[k].v) vs[lines[k].v] = 1; });
+    var nr = [id, String(body.no || (r && r[1]) || ""), String(body.site || (r && r[2]) || ""), st, Object.keys(vs).join("、"),
+      String(body.date || ""), String(body.due || ""), body.quoted === "" || body.quoted == null ? "" : +body.quoted,
+      body.total === "" || body.total == null ? "" : +body.total, who, now, String(body.note || ""), JSON.stringify(lines).slice(0, 45000)];
+    if (!row) row = sh.getLastRow() + 1;
+    sh.getRange(row, 1, 1, 7).setNumberFormat("@");
+    sh.getRange(row, 1, 1, PO_HEAD.length).setValues([nr]);
+    var rec = poRec_(nr);
+    polWrite_(id, rec.no, rec.site, rec, who, now);
+    return { ok: true, po: rec };
+  }
+  if (body.action === "poDel") {
+    if (row) sh.deleteRow(row);
+    polWrite_(id, "", "", { status: "", lines: {} }, who, now);
+    return { ok: true };
   }
   return { ok: false, error: "未知的動作" };
 }

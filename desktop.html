@@ -117,6 +117,9 @@ tr.sel td{background:var(--accl)}
 .prc{display:inline-flex;align-items:baseline;gap:4px;border:1px solid var(--line);border-radius:99px;padding:1px 10px;margin:2px 4px 2px 0;font-size:13px;white-space:nowrap}.prc small{color:var(--mu);font-size:11px}.prc.lo{background:var(--greenl);border-color:var(--green);color:var(--green)}
 .drop{display:flex;flex-direction:column;align-items:center;gap:6px;margin:12px 18px 18px;padding:46px 20px;border:2px dashed var(--line);border-radius:18px;cursor:pointer;text-align:center;color:var(--tx)}.drop small{color:var(--mu)}.drop.shdrop{margin:4px 18px 10px;padding:18px 16px}.drop:hover,.drop.over{border-color:var(--acc);background:var(--accl)}
 .pmap{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px 14px;padding:4px 18px 12px}.pmap label{font-size:13px;color:var(--mu)}
+.po3{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;padding:4px 18px 14px}.pocard{border:1px solid var(--line);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:3px}.pocard.r1{border-color:var(--green);background:var(--greenl)}.pocard .rk{font-size:12px;color:var(--mu)}.pocard .amt{font-size:18px;font-weight:700}.pocard small{color:var(--mu)}.pocard .btn{margin-top:6px;align-self:flex-start}
+button.prc{background:none;cursor:pointer;font:inherit;font-size:13px;color:inherit}button.prc:disabled{cursor:default}.pot td{vertical-align:top}.pot td:nth-child(2){min-width:230px}.pot td:nth-child(4){min-width:250px}.pot td:nth-child(4) .prc{display:flex;width:max-content}.pot input[list=poVend]{width:150px!important}.pot td small{display:block;color:var(--mu);font-size:12px}.pot select.in{display:block;margin-top:4px;width:130px}
+.posum{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:baseline;padding:12px 18px;border-top:2px solid var(--line)}.posum b{font-size:17px}.posum small.up{color:var(--red);margin-left:6px}.posum small.dn{color:var(--green);margin-left:6px}
 .cmp2{display:grid;grid-template-columns:340px minmax(0,1fr);gap:16px;align-items:start}.cmpl{max-height:calc(100vh - 300px);overflow:auto}
 .cmpi{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 18px;border-top:1px solid var(--line)}.cmpi small{display:block;color:var(--mu);font-size:12px}
 .cmpt td:first-child{min-width:190px}.cmpt td.lo{background:var(--greenl);color:var(--green)}.cmpt td small{display:block;color:var(--mu);font-size:11px}.cmpt td.lo small{color:var(--green)}.cmpt tr.cmpsum td{border-top:2px solid var(--line);font-weight:700}
@@ -154,7 +157,7 @@ touch();
 
 // ---------- 狀態 ----------
 var S={page:"home",orders:[],deleted:[],sites:[],users:null,tables:{},filt:{site:"",who:"",month:"",q:"",tab:"list"},siteTab:"list",vTab:"常用廠商名單",vq:"",vcat:"全部",vDel:false,dlg:null};
-var NAV=[["工地管理",[["home","首頁儀表板"],["jl","叫料紀錄"],["newjl","手動叫料"],["sum","叫料統計"],["ship","出貨核對"],["cmp","比價下單",1],["bill","帳單核對",1],["price","價目表"],["pcmp","查比價"]]],
+var NAV=[["工地管理",[["home","首頁儀表板"],["jl","叫料紀錄"],["newjl","手動叫料"],["sum","叫料統計"],["ship","出貨核對"],["cmp","比價下單"],["bill","帳單核對",1],["price","價目表"],["pcmp","查比價"]]],
  ["基本資料",[["sites","工地資料（收貨人）"],["vendor","廠商資料"]]],
  ["系統",[["user","使用者管理"],["phone","切換到手機版"]]]];
 var now=new Date();
@@ -613,6 +616,150 @@ function cmpChange(e){if(S.page!=="pcmp")return false;var t=e.target;
   return false}
 function cmpCompEnd(e){if(e.target.id==="cQ"){S_pr().cq=e.target.value;$("cRes").innerHTML=C_resHtml()}}
 
+// ---------- 比價下單：叫料單 → 價目表前三名 → 選廠商 → 議價 → 下單 ----------
+// 每張叫料單一筆下單紀錄（後台「採購下單」分頁），已下單的品項另外寫進「採購明細」給之後的帳單核對用。
+var PO_WHY=["","無法配合到貨","交期太久","整張同一家較方便","品質／品牌指定","簽約廠商","其他"];
+function loadPos(){return api({action:"poList"}).then(function(j){if(j.ok){S.pos=j.pos||{};S.poErr=""}else S.poErr=j.error||"讀取失敗"}).catch(function(e){S.poErr=String(e.message||e)})}
+function poOf(x){return S.pos&&S.pos[x.id]}
+function poStatus(x){var r=poOf(x);return r&&r.status||"待比價"}
+function poChip(s){var c={"已下單":"s-ok","比價中":"s-warn"}[s]||"s-none";return '<span class="st '+c+'">'+esc(s)+'</span>'}
+function poR2(n){return Math.round(n*100)/100}
+function poOld(dk){var m=String(dk||"").match(/^(\d{3})\.(\d{2})/);if(!m)return false;var d=new Date();return (d.getFullYear()-1911)*12+d.getMonth()+1-(+m[1]*12+(+m[2]))>12}
+function poTop(k){if(!k)return [];var by=C_latest(k);return Object.keys(by).map(function(v){return {v:v,p:by[v].p,dk:by[v].dk||String(by[v][PI.date]||"")}}).sort(function(a,b){return a.p-b.p})}
+function poShort(v){return String(v||"").replace(/(股份)?有限公司$|企業社$/,"")}
+function poLabel(l){return [lineLabel(l),l.size,l.spec].filter(Boolean).join(" ")}
+function poPrice(y){return y.p!==""&&y.p!=null&&isFinite(+y.p)?+y.p:(y.q!==""&&y.q!=null?+y.q:null)}
+function poSet(y,v,why){var t=poTop(y.k),i=-1;t.forEach(function(z,j){if(z.v===v)i=j});y.v=v;y.q=i>=0?t[i].p:"";y.rank=i>=0?i+1:"";if(y.rank===1)y.why="";else if(why!=null)y.why=why}
+function poAuto(x,d,mode){lines(x).forEach(function(l,i){var y=d.lines[lkey(l,i)];if(!y||!y.k)return;var t=poTop(y.k);if(!t.length)return;
+  var hit=mode!=="best"&&t.filter(function(z){return z.v===mode})[0];if(mode!=="best"&&!hit)return;poSet(y,hit?mode:t[0].v,hit?"整張同一家較方便":null);y.p=""});d.dirty=true}
+function poDraft(x){
+  if(S.poD&&S.poD.id===x.id)return S.poD;
+  var r=poOf(x),keys=null,d={id:x.id,lines:{},date:"",due:"",note:"",save:true,dirty:false,saved:""};
+  if(r){d.lines=JSON.parse(JSON.stringify(r.lines||{}));d.date=r.date;d.due=r.due;d.note=r.note;d.saved=r.status}
+  lines(x).forEach(function(l,i){var lk=lkey(l,i),y=d.lines[lk];
+    if(!y){if(!keys)keys=C_keys();y=d.lines[lk]={k:C_match(l,keys)||"",v:"",q:"",p:"",rank:"",why:""}}
+    y.name=poLabel(l);y.unit=l.unit||"";y.qty=l.qty});
+  if(!r)poAuto(x,d,"best");
+  d.dirty=false;if(!d.date)d.date=rocToday();if(!d.due)d.due=O(x).dueDate||"";
+  return S.poD=d}
+// 整張單排名：先比報得齊的項數，再比「缺的項目用別家最低價補齊」後的估計合計，各家才比得公平
+function poRank(x,d){var tot={},cnt={},n=0,L=[];
+  lines(x).forEach(function(l,i){var y=d.lines[lkey(l,i)];if(!y||!y.k)return;var t=poTop(y.k);if(!t.length)return;n++;var q=+y.qty||0;L.push({t:t,q:q});t.forEach(function(z){tot[z.v]=(tot[z.v]||0)+z.p*q;cnt[z.v]=(cnt[z.v]||0)+1})});
+  return {n:n,list:Object.keys(tot).map(function(v){var fill=tot[v];L.forEach(function(a){if(!a.t.some(function(z){return z.v===v}))fill+=a.t[0].p*a.q});return {v:v,tot:poR2(tot[v]),fill:poR2(fill),cnt:cnt[v]}}).sort(function(a,b){return b.cnt-a.cnt||a.fill-b.fill})}}
+function poSum(x,d){var best=0,tot=0,miss=0,vs={};
+  lines(x).forEach(function(l,i){var y=d.lines[lkey(l,i)]||{},n=+y.qty||0,t=poTop(y.k),p=poPrice(y);if(t.length)best+=t[0].p*n;
+    if(y.v&&p!=null){tot+=p*n;vs[y.v]=(vs[y.v]||0)+p*n}else miss++});
+  Object.keys(vs).forEach(function(v){vs[v]=poR2(vs[v])});return {best:poR2(best),total:poR2(tot),miss:miss,vs:vs}}
+function pPo(){
+  var P=S_pr(),H=function(p){return hero("採購","比價下單",p||[])};
+  if(!P.rows&&!P.err){loadPrice().then(function(){if(S.page==="cmp")render()});return H()+'<div class="spin">讀取價目表中…</div>'}
+  if(!S.pos&&!S.poErr){loadPos().then(function(){if(S.page==="cmp")render()});return H()+'<div class="spin">讀取下單紀錄中…</div>'}
+  if(P.err||S.poErr)return H()+'<div class="content"><div class="panel"><div class="warn">讀取失敗：'+esc(P.err||S.poErr)+'<br>如果寫「未知的動作」，代表後台還沒更新到有比價下單的版本。</div></div></div>';
+  var f=S.poF||(S.poF={tab:"待比價",site:""}),cnt={"待比價":0,"比價中":0,"已下單":0,"全部":S.orders.length};
+  S.orders.forEach(function(x){cnt[poStatus(x)]++});
+  var list=S.orders.filter(function(x){if(f.site&&O(x).site!==f.site)return false;return f.tab==="全部"||poStatus(x)===f.tab});
+  if(f.tab==="待比價")list=list.slice().sort(function(a,b){return (oDue(a)||"9").localeCompare(oDue(b)||"9")});
+  var sel=S.orders.filter(function(x){return x.id===S.poSel})[0],sites=S.orders.map(function(x){return O(x).site}).filter(uniq).sort();
+  var left='<div class="panel"><div class="tabs2">'+["待比價","比價中","已下單","全部"].map(function(k){return '<button type="button" data-potab="'+k+'" class="'+(f.tab===k?"on":"")+'">'+k+'<span class="c">'+cnt[k]+'</span></button>'}).join("")+'</div>'+
+    '<div class="f"><select class="in grow" id="poSite" aria-label="工地"><option value="">全部工地</option>'+sites.map(function(s){return '<option '+(s===f.site?"selected":"")+'>'+esc(s)+'</option>'}).join("")+'</select></div>'+
+    (list.length?'<div class="tw" style="max-height:calc(100vh - 300px)"><table><tr><th>單號／工地</th><th>交貨日</th><th>狀態</th></tr>'+list.map(function(x){var o=O(x),r=poOf(x);
+      return '<tr class="click'+(x.id===S.poSel?' sel':'')+'" data-po="'+esc(x.id)+'"><td><b>'+esc(o.no||"—")+'</b><small>'+esc(o.site)+'・'+esc(x.who)+'・'+lines(x).length+' 項</small></td><td>'+esc(oDue(x)||o.dueDate||"")+'</td><td>'+poChip(poStatus(x))+(r&&r.vendors?'<small>'+esc(r.vendors.split("、").map(poShort).join("、"))+'</small>':'')+'</td></tr>'}).join("")+'</table></div>':'<div class="empty">這裡沒有叫料單</div>')+'</div>';
+  var right=sel?poDetail(sel):'<div class="panel"><div class="empty" style="padding:60px 20px">← 從左邊選一張叫料單開始比價<br><small style="color:var(--mu)">系統會用價目表排出每個品項最便宜的前三家，整張單也會排出前三名廠商</small></div></div>';
+  return H(["待比價 "+cnt["待比價"]+" 張","比價中 "+cnt["比價中"]+" 張","價目表 "+P.rows.length.toLocaleString()+" 筆"])+'<div class="content"><div class="ship2">'+left+right+'</div></div>'+
+    '<datalist id="poVend">'+pVendors().map(function(v){return '<option value="'+esc(v)+'">'}).join("")+'</datalist>';
+}
+function poDetail(x){
+  var o=O(x),d=poDraft(x),R=poRank(x,d),s=poSum(x,d),lock=d.saved==="已下單"&&!d.edit;
+  var top=R.list.slice(0,3);
+  var cards=R.n?'<div class="po3">'+top.map(function(t,i){return '<div class="pocard'+(i===0?' r1':'')+'"><div class="rk">第 '+(i+1)+' 名</div><b title="'+esc(t.v)+'">'+esc(poShort(t.v))+'</b><div class="amt">'+pMoney(t.fill)+'</div><small>'+(t.cnt===R.n?'全部 '+R.n+' 項都有報價':'報 '+t.cnt+'/'+R.n+' 項（'+pMoney(t.tot)+'），缺的 '+(R.n-t.cnt)+' 項用別家最低價補')+'</small>'+(lock?'':'<button type="button" class="btn sm" data-poall="'+esc(t.v)+'">整張給這家</button>')+'</div>'}).join("")+
+    '<div class="pocard"><div class="rk">分開下單</div><b>每項挑最便宜</b><div class="amt">'+pMoney(s.best)+'</div><small>可能要叫好幾家</small>'+(lock?'':'<button type="button" class="btn sm" data-poall="best">每項挑最便宜</button>')+'</div></div>'
+    :'<div class="warn">這張單的品項在價目表都找不到價格，請在下面每一項手動填廠商和單價，或先到「價目表」上傳報價。</div>';
+  var rows=lines(x).map(function(l,i){var lk=lkey(l,i),y=d.lines[lk]||{},t=poTop(y.k),p=poPrice(y),n=+y.qty||0,kn=y.k?((C_rows(y.k)[0]||[])[PI.name]||y.k):"";
+    var chips=t.length?t.slice(0,3).map(function(z,j){return '<button type="button" class="prc'+(y.v===z.v?' lo':'')+'" data-popick="'+esc(lk)+'" data-v="'+esc(z.v)+'"'+(lock?' disabled':'')+'>'+(j+1)+'. '+esc(poShort(z.v))+' <b>'+pMoney(z.p)+'</b><small>'+esc(z.dk)+(poOld(z.dk)?'・舊價':'')+'</small></button>'}).join("")+(t.length>3?'<small style="color:var(--mu)">另有 '+(t.length-3)+' 家</small>':'')
+      :'<span class="st s-bad">價目表找不到</span>';
+    var match=y.k?'<small>價目表：'+esc(kn)+(lock?'':' <a href="#" data-pokx="'+esc(lk)+'">改</a>')+'</small>':(lock?'':'<input class="in" style="width:100%;margin-top:4px" list="poKeys" data-pok="'+esc(lk)+'" placeholder="在價目表找這個品項…" aria-label="對應價目表品項">');
+    var why=y.v&&y.rank!==1?'<select class="in" data-pow="'+esc(lk)+'" aria-label="改選原因"'+(lock?' disabled':'')+'>'+PO_WHY.map(function(w){return '<option value="'+esc(w)+'"'+(w===(y.why||"")?' selected':'')+'>'+(w||"選改選原因…")+'</option>'}).join("")+'</select>':'';
+    return '<tr><td>'+(i+1)+'</td><td><b>'+esc(y.name||poLabel(l))+'</b>'+match+'</td><td class="n">'+esc(l.qty)+' '+esc(l.unit||"")+'</td><td>'+chips+'</td>'+
+      '<td><input class="in" style="width:130px" list="poVend" data-pov="'+esc(lk)+'" value="'+esc(y.v||"")+'" placeholder="廠商" aria-label="下單廠商"'+(lock?' disabled':'')+'>'+why+'</td>'+
+      '<td class="n">'+(y.q!==""&&y.q!=null?pMoney(+y.q):'—')+'</td>'+
+      '<td class="n"><input class="in" style="width:86px;text-align:right" type="number" min="0" step="any" inputmode="decimal" data-pop="'+esc(lk)+'" value="'+esc(y.p==null?"":y.p)+'" placeholder="'+(y.q!==""&&y.q!=null?esc(y.q):"單價")+'" aria-label="議價單價"'+(lock?' disabled':'')+'></td>'+
+      '<td class="n">'+(p!=null&&y.v?pMoney(poR2(p*n)):'—')+'</td></tr>'}).join("");
+  var diff=poR2(s.total-s.best),site=S.sites.filter(function(z){return z.name===o.site})[0]||{};
+  var vs=Object.keys(s.vs);
+  return '<div class="panel"><div class="f"><b style="font-size:17px">'+esc(o.no||"")+'　'+esc(o.site||"")+'</b>'+poChip(d.saved||"待比價")+'<small style="color:var(--mu)">叫料人 '+esc(x.who)+'・交貨日 '+esc(o.dueDate||"")+(site.addr?'・'+esc(site.addr):'')+'</small>'+
+    '<div class="r">'+(d.dirty?'<span class="st s-warn">未存檔</span>':'')+'</div></div>'+
+    '<div class="f" style="border-top:1px solid var(--line)"><b>整張單前三名廠商</b><small style="color:var(--mu)">依價目表最新報價，先比「報得齊」再比「便宜」</small></div>'+cards+
+    '<div class="tw"><table class="pot"><tr><th>#</th><th>品名規格</th><th class="n">數量</th><th>最便宜前三家（點一下選）</th><th>下單廠商</th><th class="n">報價單價</th><th class="n">議價單價</th><th class="n">小計</th></tr>'+rows+'</table></div>'+
+    '<div class="posum"><div>比價最低合計 <b>'+pMoney(s.best)+'</b></div><div>這次下單合計 <b>'+pMoney(s.total)+'</b>'+(s.best&&diff?'<small class="'+(diff>0?'up':'dn')+'">'+(diff>0?'比最低多 ':'比最低少 ')+pMoney(Math.abs(diff))+'</small>':'')+'</div>'+
+    (vs.length?'<div>分給 '+vs.map(function(v){return esc(v)+' '+pMoney(s.vs[v])}).join("、")+'</div>':'')+(s.miss?'<div style="color:var(--red)">還有 '+s.miss+' 項沒選廠商或沒有單價</div>':'')+'<small style="color:var(--mu)">金額都是未稅</small></div>'+
+    '<div class="f" style="border-top:1px solid var(--line);flex-wrap:wrap">'+
+      '<label>下單日期 <input class="in" id="poDate" style="width:110px" value="'+esc(d.date)+'"'+(lock?' disabled':'')+'></label>'+
+      '<label>預定送貨 <input class="in" id="poDue" style="width:120px" value="'+esc(d.due)+'"'+(lock?' disabled':'')+'></label>'+
+      '<input class="in grow" id="poNote" value="'+esc(d.note)+'" placeholder="備註（例如：已電話確認明天早上送到）" aria-label="備註"'+(lock?' disabled':'')+'>'+
+      '<label style="white-space:nowrap"><input type="checkbox" id="poSv"'+(d.save?' checked':'')+(lock?' disabled':'')+'> 議價後單價存進價目表</label></div>'+
+    '<div class="f">'+(d.saved?'<button type="button" class="btn danger" data-podel="1">'+(d.saved==="已下單"?'取消下單':'刪除比價紀錄')+'</button>':'')+
+      '<div class="r"><button type="button" class="btn" data-poxls="1">匯出訂購單 Excel</button>'+
+      (lock?'<button type="button" class="btn" data-poedit="1">修改</button>':'<button type="button" class="btn" data-posave="比價中">先存起來（比價中）</button><button type="button" class="btn pri" data-posave="已下單">確認下單</button>')+'</div></div>'+
+    '<datalist id="poKeys">'+C_keys().map(function(g){return '<option value="'+esc(g.name)+'">'}).join("")+'</datalist></div>';
+}
+function poRefresh(){var y=scrollY;render();scrollTo(0,y)}
+function poSave(x,status,btn){
+  var d=S.poD,o=O(x),s=poSum(x,d);
+  if(status==="已下單"){
+    var nowhy=Object.keys(d.lines).filter(function(k){var y=d.lines[k];return y.v&&y.rank!==1&&y.rank!==""&&!y.why}).length;
+    if(nowhy){alert("有 "+nowhy+" 項沒有選最便宜的廠商，請在「下單廠商」下面選改選原因。");return}
+    if(s.miss&&!confirm("還有 "+s.miss+" 項沒選廠商或沒有單價，確定要下單嗎？"))return;
+  }
+  btn.disabled=true;btn.textContent="存檔中…";
+  api({action:"poSave",id:x.id,no:o.no||"",site:o.site||"",status:status,lines:d.lines,date:d.date,due:d.due,note:d.note,quoted:s.best,total:s.total}).then(function(j){
+    if(!j.ok)throw new Error(j.error||"存檔失敗");
+    S.pos[x.id]=j.po;d.saved=status;d.dirty=false;d.edit=false;
+    if(status!=="已下單"||!d.save)return 0;
+    var add=[],mark=[];Object.keys(d.lines).forEach(function(k){var y=d.lines[k];if(!y.v||y.p===""||y.p==null||!isFinite(+y.p)||+y.p===+y.q||String(y.pp)===String(y.p))return;
+      var v=[];v[PI.vendor]=y.v;v[PI.date]=pDateKey(d.date)||d.date;v[PI.name]=y.k?((C_rows(y.k)[0]||[])[PI.name]||y.name):y.name;v[PI.unit]=y.unit;v[PI.price]=+y.p;v[PI.proj]=(o.site||"")+"／"+(o.no||"");v[PI.src]="比價下單";
+      v[PI.note]="議價後單價"+(y.q!==""&&y.q!=null?"（原報 "+y.q+"）":"");add.push(v);mark.push(y)});
+    if(!add.length)return 0;
+    return api({action:"priceAdd",rows:add}).then(function(k){if(!k.ok)throw new Error("下單已存，但議價單價存進價目表失敗："+(k.error||""));mark.forEach(function(y){y.pp=y.p});
+      return api({action:"poSave",id:x.id,no:o.no||"",site:o.site||"",status:status,lines:d.lines,date:d.date,due:d.due,note:d.note,quoted:s.best,total:s.total}).then(function(){return loadPrice()}).then(function(){return add.length})});
+  }).then(function(n){toast(status==="已下單"?"已下單"+(n?"，議價單價 "+n+" 筆存進價目表":""):"已存起來");poRefresh()}).catch(function(e){alert(e.message||e);btn.disabled=false;btn.textContent="再試一次"});
+}
+function poXls(x){var d=poDraft(x),o=O(x),site=S.sites.filter(function(z){return z.name===o.site})[0]||{},by={};
+  lines(x).forEach(function(l,i){var y=d.lines[lkey(l,i)]||{};if(!y.v)return;(by[y.v]=by[y.v]||[]).push({y:y,l:l})});
+  var vs=Object.keys(by);if(!vs.length){alert("還沒有選廠商");return}
+  pLoadXlsx().then(function(){var wb=XLSX.utils.book_new();
+    vs.forEach(function(v){var tot=0,aoa=[["聖和工程　訂購單"],["廠商",v,"","單號",o.no||""],["工地",o.site||"","","下單日期",d.date],["交貨地址",site.addr||"","","預定送貨",d.due],["收貨人",[o.contact,o.contactTel].filter(Boolean).join(" ")],[],["項次","品名規格","單位","數量","單價（未稅）","金額（未稅）","備註"]];
+      by[v].forEach(function(z,i){var p=poPrice(z.y),q=+z.l.qty||0,a=p==null?"":poR2(p*q);if(a!=="")tot+=a;aoa.push([i+1,z.y.name,z.l.unit||"",q,p==null?"":p,a,z.l.remark||""])});
+      aoa.push(["","合計（未稅）","","","",poR2(tot),""]);if(d.note)aoa.push([],["備註",d.note]);
+      var ws=XLSX.utils.aoa_to_sheet(aoa);ws["!cols"]=[{wch:6},{wch:40},{wch:6},{wch:8},{wch:12},{wch:12},{wch:20}];
+      XLSX.utils.book_append_sheet(wb,ws,String(v).replace(/[\\\/?*\[\]:]/g,"").slice(0,30)||"廠商")});
+    XLSX.writeFile(wb,"訂購單_"+(o.no||"")+"_"+rocToday()+".xlsx")}).catch(function(e){alert(e.message||e)})}
+function poClick(e){if(S.page!=="cmp")return false;var t,q=function(s){return e.target.closest(s)};
+  var x=S.orders.filter(function(o){return o.id===S.poSel})[0],d=S.poD;
+  if(t=q("[data-potab]")){S.poF.tab=t.dataset.potab;render();return true}
+  if(t=q("[data-po]")){if(t.dataset.po===S.poSel)return true;if(d&&d.dirty&&!confirm("這張單還沒存檔，要放棄修改嗎？"))return true;S.poSel=t.dataset.po;S.poD=null;poRefresh();return true}
+  if(!x||!d)return false;
+  if(t=q("[data-poall]")){poAuto(x,d,t.dataset.poall);poRefresh();return true}
+  if(t=q("[data-popick]")){var y=d.lines[t.dataset.popick];if(y){poSet(y,t.dataset.v,"");y.p="";d.dirty=true;poRefresh()}return true}
+  if(t=q("[data-pokx]")){e.preventDefault();var y2=d.lines[t.dataset.pokx];if(y2){y2.k="";y2.q="";y2.rank="";d.dirty=true;poRefresh()}return true}
+  if(t=q("[data-posave]")){poSave(x,t.dataset.posave,t);return true}
+  if(q("[data-poedit]")){d.edit=true;poRefresh();return true}
+  if(q("[data-poxls]")){poXls(x);return true}
+  if(q("[data-podel]")){if(!confirm(d.saved==="已下單"?"要取消這張單的下單紀錄嗎？（價目表裡已存的議價單價不會刪）":"要刪除這張單的比價紀錄嗎？"))return true;
+    api({action:"poDel",id:x.id}).then(function(j){if(!j.ok)throw new Error(j.error||"刪除失敗");delete S.pos[x.id];S.poD=null;toast("已刪除");poRefresh()}).catch(function(e2){alert(e2.message||e2)});return true}
+  return false}
+function poChange(e){if(S.page!=="cmp")return false;var t=e.target,d=S.poD,y;
+  if(t.id==="poSite"){S.poF.site=t.value;render();return true}
+  if(!d)return false;
+  if(t.dataset.pov!=null&&(y=d.lines[t.dataset.pov])){poSet(y,t.value.trim(),"");d.dirty=true;poRefresh();return true}
+  if(t.dataset.pop!=null&&(y=d.lines[t.dataset.pop])){y.p=t.value.trim();d.dirty=true;poRefresh();return true}
+  if(t.dataset.pow!=null&&(y=d.lines[t.dataset.pow])){y.why=t.value;d.dirty=true;return true}
+  if(t.dataset.pok!=null&&(y=d.lines[t.dataset.pok])){var k=pKey(t.value);if(!C_rows(k).length){toast("價目表沒有這個品項，請從清單選");return true}y.k=k;var tp=poTop(k);if(tp.length)poSet(y,tp[0].v,"");d.dirty=true;poRefresh();return true}
+  if(t.id==="poDate"){d.date=t.value.trim();d.dirty=true;return true}
+  if(t.id==="poDue"){d.due=t.value.trim();d.dirty=true;return true}
+  if(t.id==="poNote"){d.note=t.value;d.dirty=true;return true}
+  if(t.id==="poSv"){d.save=t.checked;return true}
+  return false}
+
 // ---------- 出貨核對 ----------
 // 每張叫料單一筆核對紀錄：每個品項填到貨數量、上傳出貨單照片（存雲端硬碟），照片上的字會自動讀出來幫忙填數量。
 function lkey(l,i){return String(l.id||i)}
@@ -820,7 +967,7 @@ function pUser(){
 var SOON={ship:["出貨核對","收貨時拍出貨單，照片存到 Google 雲端硬碟（依工地、月份分資料夾），系統比對叫料數量，少送、多送會列進待辦。"],cmp:["比價下單","採購把叫料單送給廠商比價，參考「案場採購紀錄」的合約廠商和折數，選定後下單。"],bill:["帳單核對","把廠商月結帳單和出貨單、下單價格對帳，算出各廠商本月計價金額和出錯率，顯示在首頁。"],price:["價目表","整理所有廠商報價單、牌價、折數，查某個品項各家價格。"]};
 function pSoon(){var s=SOON[S.page]||["建置中",""];return hero("下一階段",s[0],[])+'<div class="content"><div class="panel"><div class="note" style="margin:18px"><b>這一頁還在做。</b><br>'+esc(s[1])+'</div></div></div>'}
 
-var PAGES={pcmp:pCmpPage,price:pPricePage,ship:pShip,home:pHome,jl:pJL,newjl:pNew,hist:pHist,sum:pSum,sites:pSites,vendor:pVendor,user:pUser};
+var PAGES={cmp:pPo,pcmp:pCmpPage,price:pPricePage,ship:pShip,home:pHome,jl:pJL,newjl:pNew,hist:pHist,sum:pSum,sites:pSites,vendor:pVendor,user:pUser};
 
 // ---------- 對話框 ----------
 function field(id,label,val,extra){return '<label>'+esc(label)+'<input class="in" id="'+id+'" value="'+esc(val)+'" '+(extra||"")+'></label>'}
@@ -965,6 +1112,7 @@ function onDlgClick(e){
 // ---------- 頁面上的點擊 ----------
 function onClick(e){
   if(cmpClick(e))return;
+  if(poClick(e))return;
   if(priceClick(e))return;
   if(shipClick(e))return;
   var t,q=function(s){return e.target.closest(s)};
@@ -995,6 +1143,7 @@ function onInput(e){
 }
 function onChange(e){
   if(cmpChange(e))return;
+  if(poChange(e))return;
   if(priceChange(e))return;
   if(shipChange(e))return;
   var id=e.target.id;
