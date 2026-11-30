@@ -748,7 +748,21 @@ function poStatus(x){var r=poOf(x);return r&&r.status||"待比價"}
 function poChip(s){var c={"已下單":"s-ok","比價中":"s-warn"}[s]||"s-none";return '<span class="st '+c+'">'+esc(s)+'</span>'}
 function poR2(n){return Math.round(n*100)/100}
 function poOld(dk){var m=String(dk||"").match(/^(\d{3})\.(\d{2})/);if(!m)return false;var d=new Date();return (d.getFullYear()-1911)*12+d.getMonth()+1-(+m[1]*12+(+m[2]))>12}
-function poTop(k){if(!k)return [];var by=C_latest(k);return Object.keys(by).map(function(v){return {v:v,p:by[v].p,dk:by[v].dk||String(by[v][PI.date]||"")}}).sort(function(a,b){return a.p-b.p})}
+// 比價期間：只用這段時間內的報價（月份用民國年「114.01」）；選擇記在這台電腦
+var PO_RANGE_KEY="jiaoliao_po_range",PO_PRESET=[["all","全部"],["3","近 3 個月"],["6","近 6 個月"],["12","近 1 年"],["24","近 2 年"],["c","自訂"]];
+function poYm(back){var d=new Date(),n=(d.getFullYear()-1911)*12+d.getMonth()-back;return ("00"+Math.floor(n/12)).slice(-3)+"."+("0"+(n%12+1)).slice(-2)}
+function poRg(){if(!S.poRg){var g=jget(PO_RANGE_KEY,null)||{};S.poRg={pre:g.pre||"all",from:g.from||"",to:g.to||""};poRgSet(S.poRg.pre)}return S.poRg}
+function poRgSet(pre){var g=S.poRg;g.pre=pre;if(pre==="all"){g.from="";g.to=""}else if(pre!=="c"){g.from=poYm(+pre-1);g.to=""}jset(PO_RANGE_KEY,g)}
+function poRgYm(v){v=String(v||"").trim();if(!v)return "";var k=pDateKey(v.indexOf(".")<0&&v.indexOf("/")<0&&v.length>=4?v.slice(0,v.length-2)+"."+v.slice(-2):v);return k?k.slice(0,6):null}
+function poIn(dk){var g=poRg(),m=String(dk||"").slice(0,6);if(!g.from&&!g.to)return true;if(!m)return false;return (!g.from||m>=g.from)&&(!g.to||m<=g.to)}
+function poRgText(){var g=poRg();if(!g.from&&!g.to)return "全部報價";return (g.from||"最早")+" ～ "+(g.to||"現在")}
+function poLatest(k){var by={};C_rows(k).filter(function(r){return poIn(r.dk)}).sort(function(a,b){return b.dk.localeCompare(a.dk)}).forEach(function(r){var v=r[PI.vendor]||"未填";if(!by[v]&&r.p!=null)by[v]=r});return by}
+function poRgHtml(lock){var g=poRg();return '<div class="f porg"><b>比價期間</b><select class="in" id="poRgPre" aria-label="比價期間">'+PO_PRESET.map(function(o){return '<option value="'+o[0]+'"'+(g.pre===o[0]?' selected':'')+'>'+o[1]+'</option>'}).join("")+'</select>'+
+  '<label>從 <input class="in" id="poRgFrom" style="width:92px" value="'+esc(g.from)+'" placeholder="114.01" aria-label="從哪個月"></label><label>到 <input class="in" id="poRgTo" style="width:92px" value="'+esc(g.to)+'" placeholder="現在" aria-label="到哪個月"></label>'+
+  '<small style="color:var(--mu)">只用這段期間的報價比價，月份寫民國年，例如 114.01'+(lock?'；已下單的單不會改掉當時選的價格':'')+'</small></div>'}
+function poReprice(x,d){if(!d||(d.saved==="已下單"&&!d.edit))return;if(!d.saved&&!d.dirty){poAuto(x,d,"best");d.dirty=false;return}
+  lines(x).forEach(function(l,i){var y=d.lines[lkey(l,i)];if(y&&y.v)poSet(y,y.v,null)});d.dirty=true}
+function poTop(k){if(!k)return [];var by=poLatest(k);return Object.keys(by).map(function(v){return {v:v,p:by[v].p,dk:by[v].dk||String(by[v][PI.date]||"")}}).sort(function(a,b){return a.p-b.p})}
 function poShort(v){return String(v||"").replace(/(股份)?有限公司$|企業社$/,"")}
 function poLabel(l){return [lineLabel(l),l.size,l.spec].filter(Boolean).join(" ")}
 function poPrice(y){return y.p!==""&&y.p!=null&&isFinite(+y.p)?+y.p:(y.q!==""&&y.q!=null?+y.q:null)}
@@ -788,7 +802,7 @@ function pPo(){
     (list.length?'<div class="tw" style="max-height:calc(100vh - 300px)"><table><tr><th>單號／工地</th><th>交貨日</th><th>狀態</th></tr>'+list.map(function(x){var o=O(x),r=poOf(x);
       return '<tr class="click'+(x.id===S.poSel?' sel':'')+'" data-po="'+esc(x.id)+'"><td><b>'+esc(o.no||"—")+'</b><small>'+esc(o.site)+'・'+esc(x.who)+'・'+lines(x).length+' 項</small></td><td>'+esc(oDue(x)||o.dueDate||"")+'</td><td>'+poChip(poStatus(x))+(r&&r.vendors?'<small>'+esc(r.vendors.split("、").map(poShort).join("、"))+'</small>':'')+'</td></tr>'}).join("")+'</table></div>':'<div class="empty">這裡沒有叫料單</div>')+'</div>';
   var right=sel?poDetail(sel):'<div class="panel"><div class="empty" style="padding:60px 20px">← 從左邊選一張叫料單開始比價<br><small style="color:var(--mu)">系統會用價目表排出每個品項最便宜的前三家，整張單也會排出前三名廠商</small></div></div>';
-  return H(["待比價 "+cnt["待比價"]+" 張","比價中 "+cnt["比價中"]+" 張","價目表 "+P.rows.length.toLocaleString()+" 筆"])+'<div class="content"><div class="ship2">'+left+right+'</div></div>'+
+  return H(["待比價 "+cnt["待比價"]+" 張","比價中 "+cnt["比價中"]+" 張","價目表 "+P.rows.length.toLocaleString()+" 筆","比價期間 "+poRgText()])+'<div class="content"><div class="ship2">'+left+right+'</div></div>'+
     '<datalist id="poVend">'+pVendors().map(function(v){return '<option value="'+esc(v)+'">'}).join("")+'</datalist>';
 }
 function poDetail(x){
@@ -796,7 +810,7 @@ function poDetail(x){
   var top=R.list.slice(0,3);
   var cards=R.n?'<div class="po3">'+top.map(function(t,i){return '<div class="pocard'+(i===0?' r1':'')+'"><div class="rk">第 '+(i+1)+' 名</div><b title="'+esc(t.v)+'">'+esc(poShort(t.v))+'</b><div class="amt">'+pMoney(t.fill)+'</div><small>'+(t.cnt===R.n?'全部 '+R.n+' 項都有報價':'報 '+t.cnt+'/'+R.n+' 項（'+pMoney(t.tot)+'），缺的 '+(R.n-t.cnt)+' 項用別家最低價補')+'</small>'+(lock?'':'<button type="button" class="btn sm" data-poall="'+esc(t.v)+'">整張給這家</button>')+'</div>'}).join("")+
     '<div class="pocard"><div class="rk">分開下單</div><b>每項挑最便宜</b><div class="amt">'+pMoney(s.best)+'</div><small>可能要叫好幾家</small>'+(lock?'':'<button type="button" class="btn sm" data-poall="best">每項挑最便宜</button>')+'</div></div>'
-    :'<div class="warn">這張單的品項在價目表都找不到價格，請在下面每一項手動填廠商和單價，或先到「價目表」上傳報價。</div>';
+    :'<div class="warn">這張單的品項在'+(poRg().from||poRg().to?'這段比價期間':'價目表')+'都找不到價格，可以把比價期間放寬，或在下面每一項手動填廠商和單價，或先到「價目表」上傳報價。</div>';
   var rows=lines(x).map(function(l,i){var lk=lkey(l,i),y=d.lines[lk]||{},t=poTop(y.k),p=poPrice(y),n=+y.qty||0,kn=y.k?(pNm(C_rows(y.k)[0])||y.k):"";
     var chips=t.length?t.slice(0,3).map(function(z,j){return '<button type="button" class="prc'+(y.v===z.v?' lo':'')+'" data-popick="'+esc(lk)+'" data-v="'+esc(z.v)+'"'+(lock?' disabled':'')+'>'+(j+1)+'. '+esc(poShort(z.v))+' <b>'+pMoney(z.p)+'</b><small>'+esc(z.dk)+(poOld(z.dk)?'・舊價':'')+'</small></button>'}).join("")+(t.length>3?'<small style="color:var(--mu)">另有 '+(t.length-3)+' 家</small>':'')
       :'<span class="st s-bad">價目表找不到</span>';
@@ -811,7 +825,7 @@ function poDetail(x){
   var vs=Object.keys(s.vs);
   return '<div class="panel"><div class="f"><b style="font-size:17px">'+esc(o.no||"")+'　'+esc(o.site||"")+'</b>'+poChip(d.saved||"待比價")+'<small style="color:var(--mu)">叫料人 '+esc(x.who)+'・交貨日 '+esc(o.dueDate||"")+(site.addr?'・'+esc(site.addr):'')+'</small>'+
     '<div class="r">'+(d.dirty?'<span class="st s-warn">未存檔</span>':'')+'</div></div>'+
-    '<div class="f" style="border-top:1px solid var(--line)"><b>整張單前三名廠商</b><small style="color:var(--mu)">依價目表最新報價，先比「報得齊」再比「便宜」</small></div>'+cards+
+    '<div class="f" style="border-top:1px solid var(--line)"><b>整張單前三名廠商</b><small style="color:var(--mu)">依價目表最新報價（'+esc(poRgText())+'），先比「報得齊」再比「便宜」</small></div>'+poRgHtml(lock)+cards+
     '<div class="tw"><table class="pot"><tr><th>#</th><th>品名規格</th><th class="n">數量</th><th>最便宜前三家（點一下選）</th><th>下單廠商</th><th class="n">報價單價</th><th class="n">議價單價</th><th class="n">小計</th></tr>'+rows+'</table></div>'+
     '<div class="posum"><div>比價最低合計 <b>'+pMoney(s.best)+'</b></div><div>這次下單合計 <b>'+pMoney(s.total)+'</b>'+(s.best&&diff?'<small class="'+(diff>0?'up':'dn')+'">'+(diff>0?'比最低多 ':'比最低少 ')+pMoney(Math.abs(diff))+'</small>':'')+'</div>'+
     (vs.length?'<div>分給 '+vs.map(function(v){return esc(v)+' '+pMoney(s.vs[v])}).join("、")+'</div>':'')+(s.miss?'<div style="color:var(--red)">還有 '+s.miss+' 項沒選廠商或沒有單價</div>':'')+'<small style="color:var(--mu)">金額都是未稅</small></div>'+
@@ -872,6 +886,10 @@ function poClick(e){if(S.page!=="cmp")return false;var t,q=function(s){return e.
   return false}
 function poChange(e){if(S.page!=="cmp")return false;var t=e.target,d=S.poD,y;
   if(t.id==="poSite"){S.poF.site=t.value;render();return true}
+  if(t.id==="poRgPre"||t.id==="poRgFrom"||t.id==="poRgTo"){var g=poRg(),x=S.orders.filter(function(o){return o.id===S.poSel})[0];
+    if(t.id==="poRgPre")poRgSet(t.value);else{var v=poRgYm(t.value);if(v===null){toast("月份請寫民國年，例如 114.01");poRefresh();return true}
+      g[t.id==="poRgFrom"?"from":"to"]=v;if(g.from&&g.to&&g.from>g.to){var z=g.from;g.from=g.to;g.to=z}poRgSet(g.from||g.to?"c":"all")}
+    if(x&&d)poReprice(x,d);poRefresh();return true}
   if(!d)return false;
   if(t.dataset.pov!=null&&(y=d.lines[t.dataset.pov])){poSet(y,t.value.trim(),"");d.dirty=true;poRefresh();return true}
   if(t.dataset.pop!=null&&(y=d.lines[t.dataset.pop])){y.p=t.value.trim();d.dirty=true;poRefresh();return true}
