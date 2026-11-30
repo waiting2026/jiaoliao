@@ -120,6 +120,7 @@ tr.sel td{background:var(--accl)}
 .po3{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;padding:4px 18px 14px}.pocard{border:1px solid var(--line);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:3px}.pocard.r1{border-color:var(--green);background:var(--greenl)}.pocard .rk{font-size:12px;color:var(--mu)}.pocard .amt{font-size:18px;font-weight:700}.pocard small{color:var(--mu)}.pocard .btn{margin-top:6px;align-self:flex-start}
 button.prc{background:none;cursor:pointer;font:inherit;font-size:13px;color:inherit}button.prc:disabled{cursor:default}.pot td{vertical-align:top}.pot td:nth-child(2){min-width:230px}.pot td:nth-child(4){min-width:250px}.pot td:nth-child(4) .prc{display:flex;width:max-content}.pot input[list=poVend]{width:150px!important}.pot td small{display:block;color:var(--mu);font-size:12px}.pot select.in{display:block;margin-top:4px;width:130px}
 .posum{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:baseline;padding:12px 18px;border-top:2px solid var(--line)}.posum b{font-size:17px}.posum small.up{color:var(--red);margin-left:6px}.posum small.dn{color:var(--green);margin-left:6px}
+.mapt tr.mgrp td{border-top:2px solid var(--line)}.mapt td small{display:block;color:var(--mu);font-size:12px}.mapt td{vertical-align:top}
 .cmp2{display:grid;grid-template-columns:340px minmax(0,1fr);gap:16px;align-items:start}.cmpl{max-height:calc(100vh - 300px);overflow:auto}
 .cmpi{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 18px;border-top:1px solid var(--line)}.cmpi small{display:block;color:var(--mu);font-size:12px}
 .cmpt td:first-child{min-width:190px}.cmpt td.lo{background:var(--greenl);color:var(--green)}.cmpt td small{display:block;color:var(--mu);font-size:11px}.cmpt td.lo small{color:var(--green)}.cmpt tr.cmpsum td{border-top:2px solid var(--line);font-weight:700}
@@ -206,6 +207,7 @@ function shell(){
   document.addEventListener("click",priceDocClick);
   $("page").addEventListener("compositionend",priceCompEnd);
   $("page").addEventListener("compositionend",cmpCompEnd);
+  $("page").addEventListener("compositionend",function(e){if(e.target.id==="mQ")mInput({target:e.target,isComposing:false})});
   ["dragover","dragleave","drop"].forEach(function(ev){$("page").addEventListener(ev,priceDrop);$("page").addEventListener(ev,shipDrop)});
 }
 function setTheme(k){document.documentElement.dataset.theme=k==="霧藍"?"":k;document.querySelectorAll("[data-th]").forEach(function(b){b.classList.toggle("on",b.dataset.th===k)});try{localStorage.setItem("jl_desk_theme",k)}catch(e){}}
@@ -355,15 +357,15 @@ function pDateKey(s){var m=String(s||"").match(/(\d{2,4})\D(\d{1,2})(?:\D(\d{1,2
 function rocToday(){var d=new Date();return (d.getFullYear()-1911)+"."+("0"+(d.getMonth()+1)).slice(-2)+"."+("0"+d.getDate()).slice(-2)}
 function loadPrice(){var P=S_pr();P.err="";return api({action:"priceList"}).then(function(j){if(!j.ok)throw new Error(j.error||"讀取失敗");
   P.rows=(j.rows||[]).map(function(r){r=r.map(function(v){return v==null?"":v});r.k=pKey(r[PI.name]);r.t=[r[PI.vendor],r[PI.name],r[PI.mat],r[PI.size],r[PI.std],r[PI.proj]].join(" ").toLowerCase();r.dk=pDateKey(r[PI.date]);r.p=pPrice(r);return r});
-}).catch(function(e){P.err=String(e.message||e)})}
+}).then(loadAlias).then(pRekey).catch(function(e){P.err=String(e.message||e)})}
 function pVendors(){return (S_pr().rows||[]).map(function(r){return String(r[PI.vendor])}).filter(uniq).sort()}
 function pPricePage(){
   var P=S_pr();
   if(!P.rows&&!P.err){loadPrice().then(function(){if(S.page==="price")render()});return hero("採購","價目表",[])+'<div class="spin">讀取價目表中…</div>'}
   if(P.err)return hero("採購","價目表",[])+'<div class="content"><div class="panel"><div class="warn">讀取失敗：'+esc(P.err)+'<br>如果寫「未知的動作」，代表後台還沒更新到有價目表的版本。</div></div></div>';
   var vs=pVendors();
-  var tabs='<div class="tabs2">'+[["find","查價格"],["up","上傳報價單"],["log","上傳紀錄"]].map(function(t){return '<button type="button" data-prtab="'+t[0]+'" class="'+(P.tab===t[0]?"on":"")+'">'+t[1]+'</button>'}).join("")+'</div>';
-  var body=P.tab==="up"?pUpHtml():P.tab==="log"?pLogHtml():pFindHtml();
+  var tabs='<div class="tabs2">'+[["find","查價格"],["map","品名對照"],["up","上傳報價單"],["log","上傳紀錄"]].map(function(t){return '<button type="button" data-prtab="'+t[0]+'" class="'+(P.tab===t[0]?"on":"")+'">'+t[1]+'</button>'}).join("")+'</div>';
+  var body=P.tab==="up"?pUpHtml():P.tab==="log"?pLogHtml():P.tab==="map"?mHtml():pFindHtml();
   return hero("採購","價目表",["共 "+P.rows.length.toLocaleString()+" 筆價格","廠商 "+vs.length+" 家","只有管理員看得到","原始檔存在雲端硬碟「"+"叫料小幫手_報價單」"])+'<div class="content"><div class="panel">'+tabs+body+'</div></div>';
 }
 // 查價格：同一個品名規格放一列，各家廠商的最新價並排，最便宜的標綠色
@@ -372,7 +374,7 @@ function pGroups(){
   if(!terms.length&&!P.v)return null;
   var g={},order=[];
   P.rows.forEach(function(r){if(P.v&&r[PI.vendor]!==P.v)return;for(var i=0;i<terms.length;i++)if(r.t.indexOf(terms[i])<0)return;
-    var k=r.k||"(空白)";if(!g[k]){g[k]={k:k,name:r[PI.name],unit:r[PI.unit],rows:[]};order.push(k)}g[k].rows.push(r)});
+    var k=r.k||"(空白)";if(!g[k]){g[k]={k:k,name:pNm(r),unit:r[PI.unit],rows:[]};order.push(k)}g[k].rows.push(r)});
   return order.map(function(k){var x=g[k];x.rows.sort(function(a,b){return b.dk.localeCompare(a.dk)});
     var by={};x.rows.forEach(function(r){var v=r[PI.vendor]||"未填";if(!by[v])by[v]=r});
     x.best=Object.keys(by).map(function(v){return by[v]}).sort(function(a,b){return (a.p==null?1e15:a.p)-(b.p==null?1e15:b.p)});
@@ -389,14 +391,14 @@ function pResHtml(){
   if(!gs.length)return bar+'<div class="empty">找不到符合的品項</div>';
   var more=gs.length>300;gs=gs.slice(0,300);
   return bar+'<div style="padding:0 18px 6px;color:var(--mu);font-size:13px">找到 '+gs.length+(more?"+":"")+' 個品項・每家廠商只列最新一筆・點一列看全部歷史價格</div><div class="tw" style="max-height:calc(100vh - 330px)"><table><tr><th>品名規格</th><th>單位</th><th class="n">最低價</th><th>各家廠商最新價</th><th class="n">筆數</th></tr>'+
-   gs.map(function(x){return '<tr class="click" data-prg="'+esc(x.k)+'"><td><b>'+esc(x.name)+'</b></td><td>'+esc(x.unit)+'</td><td class="n"><b style="color:var(--green)">'+pMoney(x.min)+'</b></td><td>'+x.best.map(function(r,i){return '<span class="prc'+(i===0&&r.p!=null&&x.best.length>1?' lo':'')+'">'+esc(r[PI.vendor]||"未填")+' <b>'+pMoney(r.p)+'</b><small>'+esc(r.dk||r[PI.date])+'</small></span>'}).join("")+'</td><td class="n">'+x.rows.length+'</td></tr>'}).join("")+'</table></div>'+(more?'<div class="empty">結果太多，只列前 300 個，請多打幾個字縮小範圍</div>':'');
+   gs.map(function(x){return '<tr class="click" data-prg="'+esc(x.k)+'"><td><b>'+esc(x.name)+'</b></td><td>'+esc(x.unit)+'</td><td class="n"><b style="color:var(--green)">'+pMoney(x.min)+'</b></td><td>'+x.best.map(function(r,i){return '<span class="prc'+(i===0&&r.p!=null&&x.best.length>1?' lo':'')+'">'+esc(r[PI.vendor]||"未填")+' <b>'+pMoney(r.p)+'</b><small title="'+esc(r[PI.name])+'">'+esc(r.dk||r[PI.date])+'</small></span>'}).join("")+'</td><td class="n">'+x.rows.length+'</td></tr>'}).join("")+'</table></div>'+(more?'<div class="empty">結果太多，只列前 300 個，請多打幾個字縮小範圍</div>':'');
 }
 function pDetailHtml(k){
   var P=S_pr(),rows=P.rows.filter(function(r){return (r.k||"(空白)")===k}).sort(function(a,b){return b.dk.localeCompare(a.dk)||((a.p==null?1e15:a.p)-(b.p==null?1e15:b.p))});
   if(!rows.length)return "";
-  return '<h2>'+esc(rows[0][PI.name])+'</h2><div class="tw" style="max-height:60vh"><table><tr><th>日期</th><th>廠商</th><th class="n">單價</th><th class="n">牌價</th><th class="n">折數</th><th>單位</th><th>來源</th><th></th></tr>'+
+  return '<h2>'+esc(pNm(rows[0]))+'</h2><div class="tw" style="max-height:60vh"><table><tr><th>日期</th><th>廠商</th><th class="n">單價</th><th class="n">牌價</th><th class="n">折數</th><th>單位</th><th>來源</th><th></th></tr>'+
    rows.map(function(r){var src=r[PI.fid]?'<button type="button" class="btn sm" data-prfile="'+esc(r[PI.fid])+'">看原檔</button>':'<small title="原檔在 NAS：05 報價單統計／廠商報價牌價整理">'+esc(r[PI.src]||"")+'</small>';
-     return '<tr><td>'+esc(r.dk||r[PI.date])+'</td><td>'+esc(r[PI.vendor])+'</td><td class="n"><b>'+pMoney(r.p)+'</b></td><td class="n">'+esc(r[PI.list])+'</td><td class="n">'+esc(r[PI.disc])+'</td><td>'+esc(r[PI.unit])+'</td><td>'+src+(r[PI.note]?'<small>'+esc(r[PI.note])+'</small>':'')+(r[PI.proj]?'<small>'+esc(r[PI.proj])+'</small>':'')+'</td><td><button type="button" class="btn sm danger" data-prdel1="'+esc(r[PI.id])+'">刪</button></td></tr>'}).join("")+
+     return '<tr><td>'+esc(r.dk||r[PI.date])+'</td><td>'+esc(r[PI.vendor])+'<small>'+esc(r[PI.name])+'</small></td><td class="n"><b>'+pMoney(r.p)+'</b></td><td class="n">'+esc(r[PI.list])+'</td><td class="n">'+esc(r[PI.disc])+'</td><td>'+esc(r[PI.unit])+'</td><td>'+src+(r[PI.note]?'<small>'+esc(r[PI.note])+'</small>':'')+(r[PI.proj]?'<small>'+esc(r[PI.proj])+'</small>':'')+'</td><td><button type="button" class="btn sm danger" data-prdel1="'+esc(r[PI.id])+'">刪</button></td></tr>'}).join("")+
    '</table></div><p style="font-size:12px;color:var(--mu);margin:8px 0 0">沒有「看原檔」按鈕的，是從「廠商報價牌價總表」匯入的資料，原檔在 NAS「05 報價單統計／廠商報價牌價整理」。要改數字可以直接到試算表「價目表」分頁改。</p><div class="actions"><button type="button" class="btn" data-prx="1">關閉</button></div>';
 }
 function pOpenDlg(html){var h=$("prDlg");if(!h){h=document.createElement("div");h.id="prDlg";document.body.appendChild(h)}h.innerHTML=html?'<div class="dlg-bg" data-prx="1"></div><div class="dlg" role="dialog" style="width:min(980px,calc(100vw - 32px))">'+html+'</div>':""}
@@ -537,6 +539,98 @@ function priceDocClick(e){if(!e.target.closest("#prDlg"))return;var t,q=function
   if(t=q("[data-prdel1]")){pDel([t.dataset.prdel1],t,"確定刪除這一筆價格？");return}}
 function priceCompEnd(e){if(e.target.id==="prQ"){S_pr().q=e.target.value;var r=$("prRes");if(r)r.innerHTML=pResHtml()}}
 
+// ---------- 品名標準化：把各家廠商不同寫法拆成「材質＋品類＋尺寸＋規格」，同一個東西會得到同一個標準品名 ----------
+var SN_MAT=[[/sus\s*316|st\s*316|316/,"ST316"],[/sus\s*304|st\s*\(?304\)?#?|304#?|不鏽鋼|不銹鋼|白鐵|sus|(^|[^a-z])st(?![a-z])/,"ST"],
+  [/熱浸鍍鋅|熱浸鋅|熱鍍鋅|熱浸|溶鋅/,"熱浸鋅"],[/電鍍鋅|電鍍|電白/,"電鍍"],[/鍍鋅|gi(?![a-z])/,"鍍鋅"],[/黃銅|砲金|銅/,"銅"],[/pvc|南亞|\(灰\)|灰色|hiw/,"PVC"],[/鑄鐵|建支/,"鑄鐵"],[/鐵管|黑鐵/,"鐵"]];
+// 品類：長的寫前面，先比到先算；[標準名, 寫法...]
+var SN_CAT=[["彈簧華司","彈簧華司"],["大扁華司","大扁華司"],["華司","平華司","華司","墊圈"],["突緣螺母","突緣螺母","凸緣螺母","法蘭螺母","突緣螺帽","凸緣螺帽","法蘭式螺帽"],["彈簧螺母","彈簧螺帽","彈簧螺母"],["螺母","六角螺母","螺母","螺帽"],
+  ["六角螺絲","六角螺絲","六角螺栓"],["鑽尾螺絲","鑽尾"],["U型螺絲","u型螺絲","u型螺栓","u螺栓"],["馬車螺絲","馬車螺絲"],["螺絲","螺絲","螺栓"],["牙條","全牙螺桿","牙條","牙桿"],
+  ["內迫式壁虎","內迫"],["套管式壁虎","套管式壁虎","套管壁虎","套管式(壁虎)"],["內牙式壁虎","內牙式壁虎","內牙式)壁虎","內牙壁虎"],["壁虎","壁虎"],
+  ["P型管束","p型管束","p型管夾","p型夾"],["雙層管束","雙層管束","雙層管夾"],["葫蘆管束","葫蘆管束","葫蘆束"],["單立管束","單立管束"],["歐姆夾","歐姆夾"],["U型管束","u型管束"],["管束","管束","管夾"],
+  ["球塞閥","球塞閥","球塞凡而","球閥","球塞"],["閘閥","閘閥","閘門閥"],["逆止閥","逆止閥","止回閥"],
+  ["法蘭墊片","法蘭墊片","法蘭皮","法蘭用墊片","法蘭用橡膠墊片","法蘭橡膠墊片"],["法蘭接頭","法蘭接頭"],["盲法蘭","盲法蘭","法蘭盲","盲"],["法蘭","法蘭片","法蘭"],
+  ["由任墊片","由任墊片","由令墊片","由令皮","由任皮","由另皮"],["由任","由任","由令","由另"],["內卜","內卜","短管"],["管帽","管帽","管塞"],
+  ["異徑彎頭","異徑彎頭"],["彎頭","彎頭","肘管"],["異徑三通","異徑三通","異徑t"],["三通","三通"],["直接","直接","套接","接頭"],
+  ["角鐵護套","角鐵護套","角鐵(護套)"],["角鐵","角鐵"],["槽鐵護套","槽鐵護套","槽鐵(護套)"],["槽鐵","槽鐵","ㄇ型鐵","c型鋼"],["焊條","焊條"]];
+function snHalf(s){return String(s||"").replace(/[！-～]/g,function(c){return String.fromCharCode(c.charCodeAt(0)-0xfee0)}).replace(/　/g," ").replace(/[″＂“”]|''/g,'"').replace(/[×＊]/g,"*")}
+function snClean(s){s=snHalf(s).toLowerCase();
+  s=s.replace(/[☆★※◎●]/g," ").replace(/\(\s*\$[^)]*\)|\$\s*牌?\s*[\d.]+/g," ").replace(/\*?實價|\*?特價/g," ")
+     .replace(/\((片|個|支|組|只|pcs|pc)\)/g," ").replace(/英吋|吋/g,'"').replace(/m\/m/g,"mm")
+     .replace(/([1-6])分(?![鐘])/g,function(m,a){return {"1":'1/8"',"2":'1/4"',"3":'3/8"',"4":'1/2"',"5":'5/8"',"6":'3/4"'}[a]});
+  s=s.replace(/(^|[^\d\-\/])([1-9])([13]\/[248])(?=")/g,"$1$2-$3");   // 11/2" → 1-1/2"
+  return s.replace(/\s+/g," ").trim()}
+function snParse(raw){
+  var s=snClean(raw),o={mat:"",cat:"",size:[],deg:"",th:"",len:"",hole:"",k:"",q:[]},i,j,t,m;
+  for(i=0;i<SN_MAT.length;i++)if(SN_MAT[i][0].test(s)){o.mat=SN_MAT[i][1];break}
+  for(i=0;i<SN_CAT.length&&!o.cat;i++)for(j=1;j<SN_CAT[i].length;j++)if(s.indexOf(SN_CAT[i][j])>=0){o.cat=SN_CAT[i][0];break}
+  if(m=s.match(/(45|90|180)\s*(度|°)/))o.deg=m[1]+"°";
+  if(m=s.match(/(\d+(?:\.\d+)?)\s*(?:mm|t)(?![a-z])/))o.th=(+m[1])+"mm";
+  if(m=s.match(/(\d+(?:\.\d+)?)\s*(?:m|米|公尺)(?![a-z])/))o.len=(+m[1])+"M";
+  if(m=s.match(/(\d+)\s*k(?:a|b)?(?![a-z])/))o.k=m[1]+"K";else if(/pn\s*16|din|德規/.test(s))o.k="PN16";else if(/pn\s*10/.test(s))o.k="PN10";
+  if(/水規|5524/.test(s))o.q.push("水規");
+  if(/大面|大型|\(大\)/.test(s))o.q.push("大");else if(/小面|\(小\)/.test(s))o.q.push("小");
+  if(/半牙/.test(s))o.q.push("半牙");else if(/全牙/.test(s))o.q.push("全牙");
+  if(/喇叭/.test(s))o.q.push("喇叭");if(/\(短\)|短(?!管)/.test(s))o.q.push("短");if(/加長/.test(s))o.q.push("加長");if(/雙層/.test(s)&&o.cat!=="雙層管束")o.q.push("雙層");
+  if(/雙(邊|排)?孔|雙\s*[\d\/"]+\s*孔|雙排/.test(s))o.hole="雙孔";else if(/單(邊|排)?孔|單\s*[\d\/"]+\s*孔/.test(s))o.hole="單孔";else if(/無孔/.test(s))o.hole="無孔";
+  // 尺寸：英吋（1-1/2"、3/4"、2"）與 M 牙（M10），螺絲長度寫成 5/8"x2-1/2" 也會依序收進來
+  s=s.replace(/孔\s*[\d\/\-]+"?|\(?[\d\/\-]+"?\)?\s*(單|雙)?(邊|排)?孔/g," 孔 ");
+  var re=/(\d+-\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)\s*"|m(\d{1,2})(?![\d])/g;while(m=re.exec(s)){t=m[1]?m[1]+'"':"M"+m[2];o.size.push(t)}
+  if(!o.size.length&&(t=s.match(/(\d+-\d+\/\d+|\d+\/\d+)(?=\s*[x*])/)))o.size.push(t[1]+'"');
+  if(m=s.match(/[x*]\s*(\d+(?:\.\d+)?)\s*cm/))o.len=(+m[1])+"cm";
+  if(/^(彎頭|異徑彎頭|三通|異徑三通|直接|管帽|法蘭|盲法蘭|內卜)$/.test(o.cat)){if(/焊(?!條)/.test(s))o.q.push("焊");else if(/牙口|牙/.test(s))o.q.push("牙口")}
+  return o}
+// 標準品名：認得出品類和尺寸才給，否則回傳空字串（交給人工對照）
+function snName(raw){var o=snParse(raw);if(!o.cat||!o.size.length)return "";
+  return [o.mat,o.cat,o.size.join("x"),o.deg,o.k,o.th,o.len,o.hole].concat(o.q).filter(Boolean).join(" ")}
+
+// ---------- 品名對照：自動標準品名＋人工修正（後台「品名對照」分頁記住） ----------
+// 優先順序：人工設定 → 自動拆解（snName）→ 原文。人工設定「-」代表這個品名不要跟別家合併。
+function mKey(v,raw){return String(v||"")+"\u0001"+String(raw||"").trim()}
+function pStd(r){var a=S_pr().alias||{},m=a[mKey(r[PI.vendor],r[PI.name])];if(m==="-")return "";return m||snName(r[PI.name])}
+function pNm(r){return r&&(r.sn||r[PI.name])||""}
+function loadAlias(){return api({action:"aliasList"}).then(function(j){S_pr().alias=j&&j.ok?j.alias||{}:{};S_pr().aliasErr=j&&j.ok?"":(j&&j.error||"")}).catch(function(){S_pr().alias={}})}
+function pRekey(){(S_pr().rows||[]).forEach(function(r){r.sn=pStd(r);r.k=r.sn?pKey(r.sn):pKey(r[PI.name]);r.t=[r[PI.vendor],r[PI.name],r.sn,r[PI.mat],r[PI.size],r[PI.std],r[PI.proj]].join(" ").toLowerCase()})}
+function mPairs(){var P=S_pr(),seen={},out=[],a=P.alias||{};(P.rows||[]).forEach(function(r){var key=mKey(r[PI.vendor],r[PI.name]);if(seen[key]){seen[key].n++;return}
+  var x=seen[key]={v:r[PI.vendor]||"",raw:String(r[PI.name]||"").trim(),sn:r.sn,k:r.k,auto:snName(r[PI.name]),man:a[key]!=null,n:1,p:null,dk:""};out.push(x)});
+  (P.rows||[]).forEach(function(r){var x=seen[mKey(r[PI.vendor],r[PI.name])];if(x&&r.p!=null&&r.dk>=x.dk){x.dk=r.dk;x.p=r.p}});
+  var lo={},hi={};out.forEach(function(x){if(!x.sn||x.p==null)return;if(lo[x.k]==null||x.p<lo[x.k])lo[x.k]=x.p;if(hi[x.k]==null||x.p>hi[x.k])hi[x.k]=x.p});
+  out.forEach(function(x){x.odd=!!(x.sn&&!x.man&&x.p!=null&&lo[x.k]>0&&hi[x.k]/lo[x.k]>=2.5&&(x.p>=lo[x.k]*2.5||x.p*2.5<=hi[x.k]))});
+  var vk={};out.forEach(function(x){(vk[x.k]=vk[x.k]||{})[x.v]=1});out.forEach(function(x){x.nv=Object.keys(vk[x.k]).length});
+  return out}
+function mHtml(){
+  var P=S_pr(),f=P.mf||(P.mf={q:"",show:"多家可比"}),all=mPairs(),cnt={"價差大要確認":0,"多家可比":0,"只有一家":0,"認不出來":0,"我改過的":0,"全部":all.length};
+  all.forEach(function(x){if(x.odd)cnt["價差大要確認"]++;if(x.man)cnt["我改過的"]++;if(!x.sn)cnt["認不出來"]++;else if(x.nv>1)cnt["多家可比"]++;else cnt["只有一家"]++});
+  var terms=f.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  var list=all.filter(function(x){if(f.show==="價差大要確認"&&!x.odd)return false;if(f.show==="我改過的"&&!x.man)return false;if(f.show==="認不出來"&&x.sn)return false;if(f.show==="多家可比"&&!(x.sn&&x.nv>1))return false;if(f.show==="只有一家"&&!(x.sn&&x.nv===1))return false;
+    var t=(x.v+" "+x.raw+" "+x.sn).toLowerCase();for(var i=0;i<terms.length;i++)if(t.indexOf(terms[i])<0)return false;return true})
+    .sort(function(a,b){return String(a.sn||"~"+a.raw).localeCompare(String(b.sn||"~"+b.raw),"zh-Hant")||a.v.localeCompare(b.v,"zh-Hant")});
+  var more=list.length>400;list=list.slice(0,400);var last=null;
+  var rows=list.map(function(x){var g=x.sn!==last;last=x.sn;var ed=P.medit===mKey(x.v,x.raw);
+    return '<tr'+(g?' class="mgrp"':'')+'><td>'+(g&&x.sn?'<b>'+esc(x.sn)+'</b>'+(x.nv>1?'<small>'+x.nv+' 家可以比</small>':''):(x.sn?'':'<span class="st s-none">認不出來</span>'))+'</td><td>'+esc(poShort(x.v))+'</td><td>'+esc(x.raw)+'<small>'+x.n+' 筆價格'+(x.p!=null?'・最新 '+pMoney(x.p)+(x.dk?'（'+esc(x.dk)+'）':''):'')+'</small>'+(x.odd?'<span class="st s-bad">價差大，請確認是不是同一個東西</span>':'')+'</td>'+
+    '<td>'+(ed?'<input class="in" id="mIn" list="mStd" style="width:100%" value="'+esc(x.sn)+'" placeholder="打標準品名，或從清單選" aria-label="標準品名"><div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="btn sm pri" data-msave="1">存</button><button type="button" class="btn sm" data-mnone="1">不要跟別家合併</button>'+(x.man?'<button type="button" class="btn sm" data-mauto="1">恢復自動</button>':'')+'<button type="button" class="btn sm" data-mx="1">取消</button></div>'
+      :(x.man?'<span class="st s-go">我改過</span>':x.sn?'<span class="st s-ok">自動</span>':'')+' <button type="button" class="btn sm" data-medit="'+esc(mKey(x.v,x.raw))+'">改</button>')+'</td></tr>'}).join("");
+  var names={};all.forEach(function(x){if(x.sn)names[x.sn]=1});
+  return '<div class="note">各家廠商品名寫法不同，系統會自動拆成「材質＋品類＋尺寸＋規格」變成<b>標準品名</b>，標準品名一樣的就會放在一起比價。<br>看到配錯的，按「改」換成正確的標準品名；不是同一個東西就按「不要跟別家合併」。改過的會記在試算表「品名對照」分頁，以後新上傳的報價也會照著用。</div>'+
+    (P.aliasErr?'<div class="warn">品名對照讀取失敗：'+esc(P.aliasErr)+'（後台可能還沒更新），目前只用自動對照，「改」存不起來。</div>':'')+
+    '<div class="tabs2">'+["價差大要確認","多家可比","只有一家","認不出來","我改過的","全部"].map(function(k){return '<button type="button" data-mtab="'+k+'" class="'+(f.show===k?"on":"")+'">'+k+'<span class="c">'+cnt[k]+'</span></button>'}).join("")+'</div>'+
+    '<div class="f"><input class="in grow" id="mQ" type="search" value="'+esc(f.q)+'" placeholder="找品名或廠商，例如：法蘭墊片 4、葫蘆、世鼎" aria-label="搜尋品名對照"></div>'+
+    '<div id="mRes">'+(list.length?'<div class="tw" style="max-height:calc(100vh - 380px)"><table class="mapt"><tr><th>標準品名</th><th>廠商</th><th>廠商寫法（原文）</th><th style="width:300px"></th></tr>'+rows+'</table></div>'+(more?'<div class="empty">只列前 400 筆，請用搜尋縮小範圍</div>':''):'<div class="empty">沒有符合的品名</div>')+'</div>'+
+    '<datalist id="mStd">'+Object.keys(names).sort().map(function(n){return '<option value="'+esc(n)+'">'}).join("")+'</datalist>';
+}
+function mSave(key,std){var P=S_pr(),i=key.indexOf("\u0001"),v=key.slice(0,i),raw=key.slice(i+1);
+  return api({action:"aliasSave",rows:[[v,raw,std]]}).then(function(j){if(!j.ok)throw new Error(j.error||"存檔失敗");
+    P.alias=P.alias||{};if(std==="")delete P.alias[key];else P.alias[key]=std;P.medit=null;pRekey();toast(std===""?"已恢復自動對照":"已存，之後都照這樣對");render()}).catch(function(e){alert(e.message||e)})}
+function mClick(e){if(S.page!=="price"||S_pr().tab!=="map")return false;var t,q=function(s){return e.target.closest(s)},P=S_pr();
+  if(t=q("[data-mtab]")){P.mf.show=t.dataset.mtab;P.medit=null;render();return true}
+  if(t=q("[data-medit]")){P.medit=t.dataset.medit;render();var n=$("mIn");if(n){n.focus();n.select()}return true}
+  if(q("[data-mx]")){P.medit=null;render();return true}
+  if(q("[data-msave]")){var v=($("mIn")||{}).value||"";v=v.trim();if(!v){alert("請填標準品名");return true}mSave(P.medit,v);return true}
+  if(q("[data-mnone]")){mSave(P.medit,"-");return true}
+  if(q("[data-mauto]")){mSave(P.medit,"");return true}
+  return false}
+function mInput(e){if(S.page!=="price"||S_pr().tab!=="map"||e.target.id!=="mQ")return false;if(e.isComposing)return true;
+  var P=S_pr();P.mf.q=e.target.value;clearTimeout(P.mt);P.mt=setTimeout(function(){var y=scrollY;render();scrollTo(0,y);var n=$("mQ");if(n){n.focus();n.setSelectionRange(n.value.length,n.value.length)}},250);return true}
+
 // ---------- 查比價：選品項＋數量，各家廠商最新單價並排，算出每家合計 ----------
 var CMP_KEY="jl_desk_cmp";
 function C_list(){var P=S_pr();if(!P.cmp)P.cmp=jget(CMP_KEY,[])||[];return P.cmp}
@@ -544,7 +638,7 @@ function C_save(){jset(CMP_KEY,S_pr().cmp||[])}
 function C_rows(k){return (S_pr().rows||[]).filter(function(r){return (r.k||"(空白)")===k})}
 function C_latest(k){var by={};C_rows(k).sort(function(a,b){return b.dk.localeCompare(a.dk)}).forEach(function(r){var v=r[PI.vendor]||"未填";if(!by[v]&&r.p!=null)by[v]=r});return by}
 function C_search(){var P=S_pr(),terms=String(P.cq||"").trim().toLowerCase().split(/\s+/).filter(Boolean);if(!terms.length)return null;
-  var seen={},out=[];(P.rows||[]).forEach(function(r){if(out.length>=60)return;for(var i=0;i<terms.length;i++)if(r.t.indexOf(terms[i])<0)return;var k=r.k||"(空白)";if(seen[k])return;seen[k]=1;out.push({k:k,name:r[PI.name],unit:r[PI.unit]})});return out}
+  var seen={},out=[];(P.rows||[]).forEach(function(r){if(out.length>=60)return;for(var i=0;i<terms.length;i++)if(r.t.indexOf(terms[i])<0)return;var k=r.k||"(空白)";if(seen[k])return;seen[k]=1;out.push({k:k,name:pNm(r),unit:r[PI.unit]})});return out}
 function C_resHtml(){var res=C_search(),have={};C_list().forEach(function(x){have[x.k]=1});
   if(!res)return '<div class="empty" style="padding:14px">輸入品名找品項，按「＋」加入比價</div>';
   if(!res.length)return '<div class="empty" style="padding:14px">找不到符合的品項</div>';
@@ -556,15 +650,16 @@ function C_matrix(){
   var tot={},cnt={};V.forEach(function(v){tot[v]=0;cnt[v]=0});var best=0,bestMiss=0;
   var rows=L.map(function(x,i){var by=lat[i],q=+x.qty||0,ps=V.map(function(v){return by[v]?by[v].p:null}),min=null;ps.forEach(function(p){if(p!=null&&(min==null||p<min))min=p});
     V.forEach(function(v,j){if(ps[j]!=null){tot[v]+=ps[j]*q;cnt[v]++}});if(min!=null)best+=min*q;else bestMiss++;
-    var nm=(C_rows(x.k)[0]||[])[PI.name]||x.k;return {x:x,i:i,name:nm,unit:(C_rows(x.k)[0]||[])[PI.unit]||"",ps:ps,min:min,by:by}});
+    var nm=pNm(C_rows(x.k)[0])||x.k;return {x:x,i:i,name:nm,unit:(C_rows(x.k)[0]||[])[PI.unit]||"",ps:ps,min:min,by:by}});
   return {V:V,rows:rows,tot:tot,cnt:cnt,best:best,bestMiss:bestMiss,n:L.length};
 }
 // 從叫料單帶入：用品名＋尺寸去價目表找最像的品項（品名一定要對到，尺寸對到加分）
-function C_keys(){var seen={},out=[];(S_pr().rows||[]).forEach(function(r){var k=r.k||"(空白)";if(seen[k])return;seen[k]=1;var n=0;out.push({k:k,name:r[PI.name]})});return out}
+function C_keys(){var seen={},out=[];(S_pr().rows||[]).forEach(function(r){var k=r.k||"(空白)";if(seen[k])return;seen[k]=1;out.push({k:k,name:pNm(r)})});return out}
 var C_FEN={"1":'1/8"',"2":'1/4"',"3":'3/8"',"4":'1/2"',"5":'5/8"',"6":'3/4"'};
 function C_norm(s){s=pKey(s).replace(/[°度]/g,"°").replace(/英吋|吋/g,'"').replace(/＂|″/g,'"').replace(/[*＊×xX]/g,"*").replace(/°l(?![a-z])/g,"°彎頭");
   return s.replace(/^([1-6])分$/,function(m,a){return C_FEN[a]})}
-function C_match(l,keys){var nm=C_norm(l.name),sz=C_norm(l.size),br=C_norm(l.brand||"");if(!nm)return null;var best=null,bs=0;
+function C_match(l,keys){var sn=snName([l.brand,l.name,l.size,l.spec].filter(Boolean).join(" "));if(sn){var sk=pKey(sn);for(var z=0;z<keys.length;z++)if(keys[z].k===sk)return sk}
+  var nm=C_norm(l.name),sz=C_norm(l.size),br=C_norm(l.brand||"");if(!nm)return null;var best=null,bs=0;
   keys.forEach(function(g){var t=C_norm(g.name),s=0;if(t.indexOf(nm)>=0)s=3;else return;if(sz){if(t.indexOf(sz)>=0)s+=3;else return}if(br&&t.indexOf(br)>=0)s+=1;s-=t.length/1000;if(s>bs){bs=s;best=g.k}});
   return best}
 function C_fromOrder(id){var x=S.orders.filter(function(o){return o.id===id})[0];if(!x)return;var keys=C_keys(),L=C_list(),miss=[],n=0,o=O(x);
@@ -674,7 +769,7 @@ function poDetail(x){
   var cards=R.n?'<div class="po3">'+top.map(function(t,i){return '<div class="pocard'+(i===0?' r1':'')+'"><div class="rk">第 '+(i+1)+' 名</div><b title="'+esc(t.v)+'">'+esc(poShort(t.v))+'</b><div class="amt">'+pMoney(t.fill)+'</div><small>'+(t.cnt===R.n?'全部 '+R.n+' 項都有報價':'報 '+t.cnt+'/'+R.n+' 項（'+pMoney(t.tot)+'），缺的 '+(R.n-t.cnt)+' 項用別家最低價補')+'</small>'+(lock?'':'<button type="button" class="btn sm" data-poall="'+esc(t.v)+'">整張給這家</button>')+'</div>'}).join("")+
     '<div class="pocard"><div class="rk">分開下單</div><b>每項挑最便宜</b><div class="amt">'+pMoney(s.best)+'</div><small>可能要叫好幾家</small>'+(lock?'':'<button type="button" class="btn sm" data-poall="best">每項挑最便宜</button>')+'</div></div>'
     :'<div class="warn">這張單的品項在價目表都找不到價格，請在下面每一項手動填廠商和單價，或先到「價目表」上傳報價。</div>';
-  var rows=lines(x).map(function(l,i){var lk=lkey(l,i),y=d.lines[lk]||{},t=poTop(y.k),p=poPrice(y),n=+y.qty||0,kn=y.k?((C_rows(y.k)[0]||[])[PI.name]||y.k):"";
+  var rows=lines(x).map(function(l,i){var lk=lkey(l,i),y=d.lines[lk]||{},t=poTop(y.k),p=poPrice(y),n=+y.qty||0,kn=y.k?(pNm(C_rows(y.k)[0])||y.k):"";
     var chips=t.length?t.slice(0,3).map(function(z,j){return '<button type="button" class="prc'+(y.v===z.v?' lo':'')+'" data-popick="'+esc(lk)+'" data-v="'+esc(z.v)+'"'+(lock?' disabled':'')+'>'+(j+1)+'. '+esc(poShort(z.v))+' <b>'+pMoney(z.p)+'</b><small>'+esc(z.dk)+(poOld(z.dk)?'・舊價':'')+'</small></button>'}).join("")+(t.length>3?'<small style="color:var(--mu)">另有 '+(t.length-3)+' 家</small>':'')
       :'<span class="st s-bad">價目表找不到</span>';
     var match=y.k?'<small>價目表：'+esc(kn)+(lock?'':' <a href="#" data-pokx="'+esc(lk)+'">改</a>')+'</small>':(lock?'':'<input class="in" style="width:100%;margin-top:4px" list="poKeys" data-pok="'+esc(lk)+'" placeholder="在價目表找這個品項…" aria-label="對應價目表品項">');
@@ -716,7 +811,7 @@ function poSave(x,status,btn){
     S.pos[x.id]=j.po;d.saved=status;d.dirty=false;d.edit=false;
     if(status!=="已下單"||!d.save)return 0;
     var add=[],mark=[];Object.keys(d.lines).forEach(function(k){var y=d.lines[k];if(!y.v||y.p===""||y.p==null||!isFinite(+y.p)||+y.p===+y.q||String(y.pp)===String(y.p))return;
-      var v=[];v[PI.vendor]=y.v;v[PI.date]=pDateKey(d.date)||d.date;v[PI.name]=y.k?((C_rows(y.k)[0]||[])[PI.name]||y.name):y.name;v[PI.unit]=y.unit;v[PI.price]=+y.p;v[PI.proj]=(o.site||"")+"／"+(o.no||"");v[PI.src]="比價下單";
+      var v=[];v[PI.vendor]=y.v;v[PI.date]=pDateKey(d.date)||d.date;v[PI.name]=y.k?(pNm(C_rows(y.k)[0])||y.name):y.name;v[PI.unit]=y.unit;v[PI.price]=+y.p;v[PI.proj]=(o.site||"")+"／"+(o.no||"");v[PI.src]="比價下單";
       v[PI.note]="議價後單價"+(y.q!==""&&y.q!=null?"（原報 "+y.q+"）":"");add.push(v);mark.push(y)});
     if(!add.length)return 0;
     return api({action:"priceAdd",rows:add}).then(function(k){if(!k.ok)throw new Error("下單已存，但議價單價存進價目表失敗："+(k.error||""));mark.forEach(function(y){y.pp=y.p});
@@ -1112,6 +1207,7 @@ function onDlgClick(e){
 // ---------- 頁面上的點擊 ----------
 function onClick(e){
   if(cmpClick(e))return;
+  if(mClick(e))return;
   if(poClick(e))return;
   if(priceClick(e))return;
   if(shipClick(e))return;
@@ -1135,6 +1231,7 @@ function onClick(e){
 var tmr;
 function onInput(e){
   if(cmpInput(e))return;
+  if(mInput(e))return;
   if(priceInput(e))return;
   if(shipInput(e))return;
   var id=e.target.id;

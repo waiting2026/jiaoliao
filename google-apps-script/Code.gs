@@ -229,6 +229,12 @@ function doPost(e) {
       if (body.action !== "priceList" && body.action !== "priceGetFile" && body.action !== "priceFile") lock.waitLock(25000);
       return json_(price_(body, who));
     }
+    // 電腦版：品名對照（只有管理員）
+    if (/^alias[A-Z]/.test(String(body.action))) {
+      if (!auth.admin) return json_({ ok: false, error: "只有管理員可以改品名對照" });
+      if (body.action !== "aliasList") lock.waitLock(25000);
+      return json_(alias_(body, who));
+    }
     // 電腦版：比價下單（只有管理員）
     if (/^po[A-Z]/.test(String(body.action))) {
       if (!auth.admin) return json_({ ok: false, error: "只有管理員可以比價下單" });
@@ -1039,6 +1045,34 @@ function po_(body, who) {
   if (body.action === "poDel") {
     if (row) sh.deleteRow(row);
     polWrite_(id, "", "", { status: "", lines: {} }, who, now);
+    return { ok: true };
+  }
+  return { ok: false, error: "未知的動作" };
+}
+
+// ---------- 電腦版：品名對照（只有管理員） ----------
+// 各家廠商品名寫法不同；電腦版會自動算標準品名，這裡只記「人工改過」的：廠商＋原文品名 → 標準品名（「-」＝不要跟別家合併）。
+var SH_ALIAS = "品名對照";
+var ALIAS_HEAD = ["廠商", "廠商品名（原文）", "標準品名", "設定人", "設定時間"];
+function alias_(body, who) {
+  var sh = ensureSheet_(book_(), SH_ALIAS, ALIAS_HEAD);
+  var n = sh.getLastRow() - 1, rows = n > 0 ? sh.getRange(2, 1, n, ALIAS_HEAD.length).getValues() : [];
+  var key = function (v, raw) { return String(v || "") + "\u0001" + String(raw || "").trim(); };
+  if (body.action === "aliasList") {
+    var all = {};
+    rows.forEach(function (r) { if (String(r[1]).trim() && String(r[2]).trim()) all[key(r[0], r[1])] = String(r[2]).trim(); });
+    return { ok: true, alias: all };
+  }
+  if (body.action === "aliasSave") {
+    var now = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm");
+    (body.rows || []).slice(0, 500).forEach(function (a) {
+      var k = key(a[0], a[1]), std = String(a[2] == null ? "" : a[2]).trim(), at = -1;
+      for (var i = 0; i < rows.length; i++) if (key(rows[i][0], rows[i][1]) === k) { at = i; break; }
+      if (!std) { if (at >= 0) { sh.deleteRow(at + 2); rows.splice(at, 1); } return; }
+      var r = [String(a[0] || ""), String(a[1] || "").trim(), std, who, now];
+      if (at >= 0) { sh.getRange(at + 2, 1, 1, ALIAS_HEAD.length).setNumberFormat("@").setValues([r]); rows[at] = r; }
+      else { sh.getRange(rows.length + 2, 1, 1, ALIAS_HEAD.length).setNumberFormat("@").setValues([r]); rows.push(r); }
+    });
     return { ok: true };
   }
   return { ok: false, error: "未知的動作" };
