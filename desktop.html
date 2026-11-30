@@ -539,49 +539,72 @@ function priceDocClick(e){if(!e.target.closest("#prDlg"))return;var t,q=function
   if(t=q("[data-prdel1]")){pDel([t.dataset.prdel1],t,"確定刪除這一筆價格？");return}}
 function priceCompEnd(e){if(e.target.id==="prQ"){S_pr().q=e.target.value;var r=$("prRes");if(r)r.innerHTML=pResHtml()}}
 
-// ---------- 品名標準化：把各家廠商不同寫法拆成「材質＋品類＋尺寸＋規格」，同一個東西會得到同一個標準品名 ----------
+// ---------- 品名標準化：把各家廠商、師傅不同寫法拆成「材質＋品類＋尺寸＋規格」，同一個東西會得到同一個標準品名 ----------
 var SN_MAT=[[/sus\s*316|st\s*316|316/,"ST316"],[/sus\s*304|st\s*\(?304\)?#?|304#?|不鏽鋼|不銹鋼|白鐵|sus|(^|[^a-z])st(?![a-z])/,"ST"],
-  [/熱浸鍍鋅|熱浸鋅|熱鍍鋅|熱浸|溶鋅/,"熱浸鋅"],[/電鍍鋅|電鍍|電白/,"電鍍"],[/鍍鋅|gi(?![a-z])/,"鍍鋅"],[/黃銅|砲金|銅/,"銅"],[/pvc|南亞|\(灰\)|灰色|hiw/,"PVC"],[/鑄鐵|建支/,"鑄鐵"],[/鐵管|黑鐵/,"鐵"]];
-// 品類：長的寫前面，先比到先算；[標準名, 寫法...]
-var SN_CAT=[["彈簧華司","彈簧華司"],["大扁華司","大扁華司"],["華司","平華司","華司","墊圈"],["突緣螺母","突緣螺母","凸緣螺母","法蘭螺母","突緣螺帽","凸緣螺帽","法蘭式螺帽"],["彈簧螺母","彈簧螺帽","彈簧螺母"],["螺母","六角螺母","螺母","螺帽"],
+  [/熱浸鍍鋅|熱浸鋅|熱鍍鋅|熱浸|溶鋅/,"熱浸鋅"],[/電鍍鋅|電鍍|電白/,"電鍍"],[/鍍鋅|gi(?![a-z])/,"鍍鋅"],[/黃銅|砲金|銅/,"銅"],[/cip|球墨|延性鑄鐵/,"CIP"],
+  [/pvc|南亞|\(灰\)|灰色|橘色|桔色|橘紅|hiw|厚接頭|厚管/,"PVC"],[/鑄鐵|建支/,"鑄鐵"],[/鐵管|黑鐵/,"鐵"]];
+// 品類：前面的先比到先算；[標準名, 寫法（字串或規則）...]。異徑的不另分類，靠兩個尺寸區分。
+var SN_CAT=[["彈簧華司","彈簧華司"],["大扁華司","大扁華司"],["華司","平華司","華司","墊圈"],
   ["六角螺絲","六角螺絲","六角螺栓"],["鑽尾螺絲","鑽尾"],["U型螺絲","u型螺絲","u型螺栓","u螺栓"],["馬車螺絲","馬車螺絲"],["螺絲","螺絲","螺栓"],["牙條","全牙螺桿","牙條","牙桿"],
+  ["突緣螺母","突緣螺母","凸緣螺母","法蘭螺母","突緣螺帽","凸緣螺帽","法蘭式螺帽"],["彈簧螺母","彈簧螺帽","彈簧螺母"],["螺母","六角螺母","螺母","螺帽"],
   ["內迫式壁虎","內迫"],["套管式壁虎","套管式壁虎","套管壁虎","套管式(壁虎)"],["內牙式壁虎","內牙式壁虎","內牙式)壁虎","內牙壁虎"],["壁虎","壁虎"],
   ["P型管束","p型管束","p型管夾","p型夾"],["雙層管束","雙層管束","雙層管夾"],["葫蘆管束","葫蘆管束","葫蘆束"],["單立管束","單立管束"],["歐姆夾","歐姆夾"],["U型管束","u型管束"],["管束","管束","管夾"],
   ["球塞閥","球塞閥","球塞凡而","球閥","球塞"],["閘閥","閘閥","閘門閥"],["逆止閥","逆止閥","止回閥"],
-  ["法蘭墊片","法蘭墊片","法蘭皮","法蘭用墊片","法蘭用橡膠墊片","法蘭橡膠墊片"],["法蘭接頭","法蘭接頭"],["盲法蘭","盲法蘭","法蘭盲","盲"],["法蘭","法蘭片","法蘭"],
+  ["法蘭墊片","法蘭墊片","法蘭皮","法蘭用墊片","法蘭用橡膠墊片","法蘭橡膠墊片",/橡膠.*(\d+k|pn\s*\d|(^|[^a-z])[fr]f(?![a-z]))/],["法蘭接頭","法蘭接頭"],["盲法蘭","盲法蘭","法蘭盲","盲"],["法蘭","法蘭片","法蘭"],
   ["由任墊片","由任墊片","由令墊片","由令皮","由任皮","由另皮"],["由任","由任","由令","由另"],["內卜","內卜","短管"],["管帽","管帽","管塞"],
-  ["異徑彎頭","異徑彎頭"],["彎頭","彎頭","肘管"],["異徑三通","異徑三通","異徑t"],["三通","三通"],["直接","直接","套接","接頭"],
+  ["存水彎","存水彎"],["清潔口","清潔口","掃除口"],["樓板接頭","樓板接頭"],["伸縮套管","伸縮套管","伸縮接頭"],["止水板","止水板"],["固定座","固定座"],["馬鞍","馬鞍","馬安"],
+  ["斜三通","斜三通","斜梯","協梯","斜t",/y型|\(y\)/],["順三通","順三通","順t"],
+  ["三通","三通","正t",/t型/,/(^|[^a-z])ot(?![a-z])/,/"\s*t(?![a-z])/],
+  ["彎頭","彎頭","肘管","短彎",/l型/,/(^|[^a-z])ol(?![a-z])/,/\d\s*°?\s*彎/,/[單雙]放口/,/"\s*l(?![a-z])/],
+  ["直接","直接","套接","大小頭","異徑接頭",/(^|[^a-z])os(?![a-z])/,/"\s*s(?![a-z])/,"接頭"],
   ["角鐵護套","角鐵護套","角鐵(護套)"],["角鐵","角鐵"],["槽鐵護套","槽鐵護套","槽鐵(護套)"],["槽鐵","槽鐵","ㄇ型鐵","c型鋼"],["焊條","焊條"]];
-function snHalf(s){return String(s||"").replace(/[！-～]/g,function(c){return String.fromCharCode(c.charCodeAt(0)-0xfee0)}).replace(/　/g," ").replace(/[″＂“”]|''/g,'"').replace(/[×＊]/g,"*")}
+var SN_FIT=/^(彎頭|三通|斜三通|順三通|直接|管帽|法蘭|盲法蘭|內卜|存水彎|清潔口|樓板接頭)$/;
+function snHalf(s){return String(s||"").replace(/[！-～]/g,function(c){return String.fromCharCode(c.charCodeAt(0)-0xfee0)}).replace(/　/g," ").replace(/[″＂“”]|''/g,'"').replace(/[×＊]/g,"*").replace(/[º˚]/g,"°")
+  .replace(/(\d)\s*([½¼¾])/g,function(m,a,b){return a+"-"+{"½":"1/2","¼":"1/4","¾":"3/4"}[b]}).replace(/[½¼¾]/g,function(b){return {"½":"1/2","¼":"1/4","¾":"3/4"}[b]})}
 function snClean(s){s=snHalf(s).toLowerCase();
   s=s.replace(/[☆★※◎●]/g," ").replace(/\(\s*\$[^)]*\)|\$\s*牌?\s*[\d.]+/g," ").replace(/\*?實價|\*?特價/g," ")
      .replace(/\((片|個|支|組|只|pcs|pc)\)/g," ").replace(/英吋|吋/g,'"').replace(/m\/m/g,"mm")
      .replace(/([1-6])分(?![鐘])/g,function(m,a){return {"1":'1/8"',"2":'1/4"',"3":'3/8"',"4":'1/2"',"5":'5/8"',"6":'3/4"'}[a]});
   s=s.replace(/(^|[^\d\-\/])([1-9])([13]\/[248])(?=")/g,"$1$2-$3");   // 11/2" → 1-1/2"
   return s.replace(/\s+/g," ").trim()}
+function snInch(t){var m=String(t).match(/^(\d+)-(\d+)\/(\d+)/);if(m)return +m[1]+m[2]/m[3];m=String(t).match(/^(\d+)\/(\d+)/);if(m)return m[1]/m[2];return parseFloat(t)||0}
+function snHas(s,w){return w instanceof RegExp?w.test(s):s.indexOf(w)>=0}
 function snParse(raw){
   var s=snClean(raw),o={mat:"",cat:"",size:[],deg:"",th:"",len:"",hole:"",k:"",q:[]},i,j,t,m;
   for(i=0;i<SN_MAT.length;i++)if(SN_MAT[i][0].test(s)){o.mat=SN_MAT[i][1];break}
-  for(i=0;i<SN_CAT.length&&!o.cat;i++)for(j=1;j<SN_CAT[i].length;j++)if(s.indexOf(SN_CAT[i][j])>=0){o.cat=SN_CAT[i][0];break}
-  if(m=s.match(/(45|90|180)\s*(度|°)/))o.deg=m[1]+"°";
+  for(i=0;i<SN_CAT.length&&!o.cat;i++)for(j=1;j<SN_CAT[i].length;j++)if(snHas(s,SN_CAT[i][j])){o.cat=SN_CAT[i][0];break}
+  if(m=s.match(/(45|90|180)\s*(度|°)/))o.deg=m[1]+"°";else if(o.cat==="彎頭")o.deg="90°";
   if(m=s.match(/(\d+(?:\.\d+)?)\s*(?:mm|t)(?![a-z])/))o.th=(+m[1])+"mm";
   if(m=s.match(/(\d+(?:\.\d+)?)\s*(?:m|米|公尺)(?![a-z])/))o.len=(+m[1])+"M";
   if(m=s.match(/(\d+)\s*k(?:a|b)?(?![a-z])/))o.k=m[1]+"K";else if(/pn\s*16|din|德規/.test(s))o.k="PN16";else if(/pn\s*10/.test(s))o.k="PN10";
   if(/水規|5524/.test(s))o.q.push("水規");
   if(/大面|大型|\(大\)/.test(s))o.q.push("大");else if(/小面|\(小\)/.test(s))o.q.push("小");
   if(/半牙/.test(s))o.q.push("半牙");else if(/全牙/.test(s))o.q.push("全牙");
-  if(/喇叭/.test(s))o.q.push("喇叭");if(/\(短\)|短(?!管)/.test(s))o.q.push("短");if(/加長/.test(s))o.q.push("加長");if(/雙層/.test(s)&&o.cat!=="雙層管束")o.q.push("雙層");
+  if(/喇叭/.test(s))o.q.push("喇叭");if(/\(短\)|短(?![管彎])/.test(s))o.q.push("短");if(/加長/.test(s))o.q.push("加長");if(/雙層/.test(s)&&o.cat!=="雙層管束")o.q.push("雙層");
+  if(o.mat==="PVC"){if(/橘|桔/.test(s))o.q.push("橘");else if(/灰/.test(s))o.q.push("灰")}
   if(/雙(邊|排)?孔|雙\s*[\d\/"]+\s*孔|雙排/.test(s))o.hole="雙孔";else if(/單(邊|排)?孔|單\s*[\d\/"]+\s*孔/.test(s))o.hole="單孔";else if(/無孔/.test(s))o.hole="無孔";
   // 尺寸：英吋（1-1/2"、3/4"、2"）與 M 牙（M10），螺絲長度寫成 5/8"x2-1/2" 也會依序收進來
-  s=s.replace(/孔\s*[\d\/\-]+"?|\(?[\d\/\-]+"?\)?\s*(單|雙)?(邊|排)?孔/g," 孔 ");
+  s=s.replace(/孔\s*[\d\/\-]+"?|\(?[\d\/\-]+"?\)?\s*(單|雙)?(邊|排)?孔(?!徑)/g," 孔 ");
   var re=/(\d+-\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)\s*"|m(\d{1,2})(?![\d])/g;while(m=re.exec(s)){t=m[1]?m[1]+'"':"M"+m[2];o.size.push(t)}
   if(!o.size.length&&(t=s.match(/(\d+-\d+\/\d+|\d+\/\d+)(?=\s*[x*])/)))o.size.push(t[1]+'"');
+  if(!o.size.length&&o.cat==="焊條"&&(t=s.match(/(\d\.\d)/)))o.size.push(t[1]+"mm");
+  var hl=o.size.length/2;if(hl>=1&&hl===Math.floor(hl)&&o.size.slice(0,hl).join()===o.size.slice(hl).join())o.size=o.size.slice(0,hl);   // 品名和尺寸欄重複寫
+  if(o.cat==="U型螺絲"&&o.size.length>1)o.size.sort(function(a,b){return snInch(a)-snInch(b)});   // 線徑在前、管徑在後
+  if(o.size.length>1&&o.size[0]===o.size[1]&&/三通|直接/.test(o.cat))o.size=[o.size[0]];   // 4"x4" 等徑寫法
   if(m=s.match(/[x*]\s*(\d+(?:\.\d+)?)\s*cm/))o.len=(+m[1])+"cm";
-  if(/^(彎頭|異徑彎頭|三通|異徑三通|直接|管帽|法蘭|盲法蘭|內卜)$/.test(o.cat)){if(/焊(?!條)/.test(s))o.q.push("焊");else if(/牙口|牙/.test(s))o.q.push("牙口")}
+  if(SN_FIT.test(o.cat)){if(/焊(?!條)/.test(s))o.q.push("焊");else if(/牙口|牙/.test(s))o.q.push("牙口");
+    if(/單放|\(單\)/.test(s))o.q.push("單放口");else if(/雙放|\(雙\)/.test(s))o.q.push("雙放口")}
   return o}
 // 標準品名：認得出品類和尺寸才給，否則回傳空字串（交給人工對照）
 function snName(raw){var o=snParse(raw);if(!o.cat||!o.size.length)return "";
   return [o.mat,o.cat,o.size.join("x"),o.deg,o.k,o.th,o.len,o.hole].concat(o.q).filter(Boolean).join(" ")}
+// 相近對照：只看「材質大類＋品類＋尺寸（彎頭加角度）」，完全一樣的找不到時才用，畫面會標「相近，請確認」
+function snLoose(raw){var o=snParse(raw);if(!o.cat||!o.size.length)return "";
+  var g={"ST316":"ST","熱浸鋅":"鋅","電鍍":"鋅","鍍鋅":"鋅"}[o.mat]||o.mat;
+  return [g,o.cat,o.size.join("x"),o.cat==="彎頭"?o.deg:""].filter(Boolean).join(" ")}
+// 師傅沒寫材質時，不限材質找（一樣標「相近，請確認」）
+function snBare(raw){var o=snParse(raw);if(!o.cat||!o.size.length)return "";return [o.cat,o.size.join("x"),o.cat==="彎頭"?o.deg:""].filter(Boolean).join(" ")}
+function snHasMat(raw){return !!snParse(raw).mat}
 
 // ---------- 品名對照：自動標準品名＋人工修正（後台「品名對照」分頁記住） ----------
 // 優先順序：人工設定 → 自動拆解（snName）→ 原文。人工設定「-」代表這個品名不要跟別家合併。
@@ -589,7 +612,7 @@ function mKey(v,raw){return String(v||"")+"\u0001"+String(raw||"").trim()}
 function pStd(r){var a=S_pr().alias||{},m=a[mKey(r[PI.vendor],r[PI.name])];if(m==="-")return "";return m||snName(r[PI.name])}
 function pNm(r){return r&&(r.sn||r[PI.name])||""}
 function loadAlias(){return api({action:"aliasList"}).then(function(j){S_pr().alias=j&&j.ok?j.alias||{}:{};S_pr().aliasErr=j&&j.ok?"":(j&&j.error||"")}).catch(function(){S_pr().alias={}})}
-function pRekey(){(S_pr().rows||[]).forEach(function(r){r.sn=pStd(r);r.k=r.sn?pKey(r.sn):pKey(r[PI.name]);r.t=[r[PI.vendor],r[PI.name],r.sn,r[PI.mat],r[PI.size],r[PI.std],r[PI.proj]].join(" ").toLowerCase()})}
+function pRekey(){(S_pr().rows||[]).forEach(function(r){r.sn=pStd(r);r.k=r.sn?pKey(r.sn):pKey(r[PI.name]);var nm0=r.sn||r[PI.name];r.lk=snLoose(nm0);r.bk=snBare(nm0);r.t=[r[PI.vendor],r[PI.name],r.sn,r[PI.mat],r[PI.size],r[PI.std],r[PI.proj]].join(" ").toLowerCase()})}
 function mPairs(){var P=S_pr(),seen={},out=[],a=P.alias||{};(P.rows||[]).forEach(function(r){var key=mKey(r[PI.vendor],r[PI.name]);if(seen[key]){seen[key].n++;return}
   var x=seen[key]={v:r[PI.vendor]||"",raw:String(r[PI.name]||"").trim(),sn:r.sn,k:r.k,auto:snName(r[PI.name]),man:a[key]!=null,n:1,p:null,dk:""};out.push(x)});
   (P.rows||[]).forEach(function(r){var x=seen[mKey(r[PI.vendor],r[PI.name])];if(x&&r.p!=null&&r.dk>=x.dk){x.dk=r.dk;x.p=r.p}});
@@ -654,11 +677,16 @@ function C_matrix(){
   return {V:V,rows:rows,tot:tot,cnt:cnt,best:best,bestMiss:bestMiss,n:L.length};
 }
 // 從叫料單帶入：用品名＋尺寸去價目表找最像的品項（品名一定要對到，尺寸對到加分）
-function C_keys(){var seen={},out=[];(S_pr().rows||[]).forEach(function(r){var k=r.k||"(空白)";if(seen[k])return;seen[k]=1;out.push({k:k,name:pNm(r)})});return out}
+function C_keys(){var seen={},out=[];(S_pr().rows||[]).forEach(function(r){var k=r.k||"(空白)";if(seen[k]){seen[k].n++;return}seen[k]={k:k,name:pNm(r),lk:r.lk,bk:r.bk,n:1};out.push(seen[k])});return out}
 var C_FEN={"1":'1/8"',"2":'1/4"',"3":'3/8"',"4":'1/2"',"5":'5/8"',"6":'3/4"'};
 function C_norm(s){s=pKey(s).replace(/[°度]/g,"°").replace(/英吋|吋/g,'"').replace(/＂|″/g,'"').replace(/[*＊×xX]/g,"*").replace(/°l(?![a-z])/g,"°彎頭");
   return s.replace(/^([1-6])分$/,function(m,a){return C_FEN[a]})}
-function C_match(l,keys){var sn=snName([l.brand,l.name,l.size,l.spec].filter(Boolean).join(" "));if(sn){var sk=pKey(sn);for(var z=0;z<keys.length;z++)if(keys[z].k===sk)return sk}
+var C_near="";
+function C_match(l,keys){var full=[l.brand,l.name,l.size,l.spec].filter(Boolean).join(" "),sn=snName(full),z,best=null;C_near="";
+  if(sn){var sk=pKey(sn),lk=snLoose(full),bk=snHasMat(full)?"":snBare(full);for(z=0;z<keys.length;z++)if(keys[z].k===sk)return sk;
+    for(z=0;z<keys.length;z++)if(lk&&keys[z].lk===lk&&(!best||keys[z].n>best.n))best=keys[z];if(best){C_near="相近";return best.k}
+    for(z=0;z<keys.length;z++)if(bk&&keys[z].bk===bk&&(!best||keys[z].n>best.n))best=keys[z];if(best){C_near="不限材質";return best.k}
+    return null}
   var nm=C_norm(l.name),sz=C_norm(l.size),br=C_norm(l.brand||"");if(!nm)return null;var best=null,bs=0;
   keys.forEach(function(g){var t=C_norm(g.name),s=0;if(t.indexOf(nm)>=0)s=3;else return;if(sz){if(t.indexOf(sz)>=0)s+=3;else return}if(br&&t.indexOf(br)>=0)s+=1;s-=t.length/1000;if(s>bs){bs=s;best=g.k}});
   return best}
@@ -732,7 +760,7 @@ function poDraft(x){
   var r=poOf(x),keys=null,d={id:x.id,lines:{},date:"",due:"",note:"",save:true,dirty:false,saved:""};
   if(r){d.lines=JSON.parse(JSON.stringify(r.lines||{}));d.date=r.date;d.due=r.due;d.note=r.note;d.saved=r.status}
   lines(x).forEach(function(l,i){var lk=lkey(l,i),y=d.lines[lk];
-    if(!y){if(!keys)keys=C_keys();y=d.lines[lk]={k:C_match(l,keys)||"",v:"",q:"",p:"",rank:"",why:""}}
+    if(!y){if(!keys)keys=C_keys();y=d.lines[lk]={k:C_match(l,keys)||"",v:"",q:"",p:"",rank:"",why:""};y.near=y.k?C_near:""}
     y.name=poLabel(l);y.unit=l.unit||"";y.qty=l.qty});
   if(!r)poAuto(x,d,"best");
   d.dirty=false;if(!d.date)d.date=rocToday();if(!d.due)d.due=O(x).dueDate||"";
@@ -772,7 +800,7 @@ function poDetail(x){
   var rows=lines(x).map(function(l,i){var lk=lkey(l,i),y=d.lines[lk]||{},t=poTop(y.k),p=poPrice(y),n=+y.qty||0,kn=y.k?(pNm(C_rows(y.k)[0])||y.k):"";
     var chips=t.length?t.slice(0,3).map(function(z,j){return '<button type="button" class="prc'+(y.v===z.v?' lo':'')+'" data-popick="'+esc(lk)+'" data-v="'+esc(z.v)+'"'+(lock?' disabled':'')+'>'+(j+1)+'. '+esc(poShort(z.v))+' <b>'+pMoney(z.p)+'</b><small>'+esc(z.dk)+(poOld(z.dk)?'・舊價':'')+'</small></button>'}).join("")+(t.length>3?'<small style="color:var(--mu)">另有 '+(t.length-3)+' 家</small>':'')
       :'<span class="st s-bad">價目表找不到</span>';
-    var match=y.k?'<small>價目表：'+esc(kn)+(lock?'':' <a href="#" data-pokx="'+esc(lk)+'">改</a>')+'</small>':(lock?'':'<input class="in" style="width:100%;margin-top:4px" list="poKeys" data-pok="'+esc(lk)+'" placeholder="在價目表找這個品項…" aria-label="對應價目表品項">');
+    var match=y.k?'<small>價目表：'+esc(kn)+(y.near?' <span class="st s-warn">'+(y.near==="不限材質"?'沒寫材質，':'')+'相近，請確認</span>':'')+(lock?'':' <a href="#" data-pokx="'+esc(lk)+'">改</a>')+'</small>':(lock?'':'<input class="in" style="width:100%;margin-top:4px" list="poKeys" data-pok="'+esc(lk)+'" placeholder="在價目表找這個品項…" aria-label="對應價目表品項">');
     var why=y.v&&y.rank!==1?'<select class="in" data-pow="'+esc(lk)+'" aria-label="改選原因"'+(lock?' disabled':'')+'>'+PO_WHY.map(function(w){return '<option value="'+esc(w)+'"'+(w===(y.why||"")?' selected':'')+'>'+(w||"選改選原因…")+'</option>'}).join("")+'</select>':'';
     return '<tr><td>'+(i+1)+'</td><td><b>'+esc(y.name||poLabel(l))+'</b>'+match+'</td><td class="n">'+esc(l.qty)+' '+esc(l.unit||"")+'</td><td>'+chips+'</td>'+
       '<td><input class="in" style="width:130px" list="poVend" data-pov="'+esc(lk)+'" value="'+esc(y.v||"")+'" placeholder="廠商" aria-label="下單廠商"'+(lock?' disabled':'')+'>'+why+'</td>'+
@@ -835,7 +863,7 @@ function poClick(e){if(S.page!=="cmp")return false;var t,q=function(s){return e.
   if(!x||!d)return false;
   if(t=q("[data-poall]")){poAuto(x,d,t.dataset.poall);poRefresh();return true}
   if(t=q("[data-popick]")){var y=d.lines[t.dataset.popick];if(y){poSet(y,t.dataset.v,"");y.p="";d.dirty=true;poRefresh()}return true}
-  if(t=q("[data-pokx]")){e.preventDefault();var y2=d.lines[t.dataset.pokx];if(y2){y2.k="";y2.q="";y2.rank="";d.dirty=true;poRefresh()}return true}
+  if(t=q("[data-pokx]")){e.preventDefault();var y2=d.lines[t.dataset.pokx];if(y2){y2.k="";y2.q="";y2.rank="";y2.near="";d.dirty=true;poRefresh()}return true}
   if(t=q("[data-posave]")){poSave(x,t.dataset.posave,t);return true}
   if(q("[data-poedit]")){d.edit=true;poRefresh();return true}
   if(q("[data-poxls]")){poXls(x);return true}
@@ -848,7 +876,7 @@ function poChange(e){if(S.page!=="cmp")return false;var t=e.target,d=S.poD,y;
   if(t.dataset.pov!=null&&(y=d.lines[t.dataset.pov])){poSet(y,t.value.trim(),"");d.dirty=true;poRefresh();return true}
   if(t.dataset.pop!=null&&(y=d.lines[t.dataset.pop])){y.p=t.value.trim();d.dirty=true;poRefresh();return true}
   if(t.dataset.pow!=null&&(y=d.lines[t.dataset.pow])){y.why=t.value;d.dirty=true;return true}
-  if(t.dataset.pok!=null&&(y=d.lines[t.dataset.pok])){var k=pKey(t.value);if(!C_rows(k).length){toast("價目表沒有這個品項，請從清單選");return true}y.k=k;var tp=poTop(k);if(tp.length)poSet(y,tp[0].v,"");d.dirty=true;poRefresh();return true}
+  if(t.dataset.pok!=null&&(y=d.lines[t.dataset.pok])){var k=pKey(t.value);if(!C_rows(k).length){toast("價目表沒有這個品項，請從清單選");return true}y.k=k;y.near="";var tp=poTop(k);if(tp.length)poSet(y,tp[0].v,"");d.dirty=true;poRefresh();return true}
   if(t.id==="poDate"){d.date=t.value.trim();d.dirty=true;return true}
   if(t.id==="poDue"){d.due=t.value.trim();d.dirty=true;return true}
   if(t.id==="poNote"){d.note=t.value;d.dirty=true;return true}
