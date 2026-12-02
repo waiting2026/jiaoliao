@@ -206,6 +206,11 @@ function doPost(e) {
   var lock = LockService.getScriptLock();
   try {
     var body = JSON.parse(e.postData.contents);
+    // LINE 助理送來的叫料單（用 LINE_KEY 驗證，不用帳號密碼）
+    if (body && body.action === "lineOrder") {
+      lock.waitLock(25000);
+      return json_(lineOrder_(body));
+    }
     var who = String((body && body.who) || "").trim();
     var auth = checkUser_(who, (body && body.code) || "");
     if (!auth.ok) return json_({ ok: false, error: auth.error });
@@ -1076,4 +1081,126 @@ function alias_(body, who) {
     return { ok: true };
   }
   return { ok: false, error: "未知的動作" };
+}
+
+
+// ---------- LINE 助理：判讀好的叫料單自動建立到電腦版 ----------
+// 1) 在 Apps Script 編輯器執行一次 setupLineKey，到「執行記錄」複製金鑰（LINE_KEY）。
+// 2) 重新部署（部署 → 管理部署作業 → 編輯 → 版本選「新版本」）。
+// 3) LINE 助理判讀完叫料單後，用 POST 把 JSON 送到這個網頁應用程式網址：
+//    { "action":"lineOrder", "key":"<LINE_KEY>",
+//      "from":"傳訊息的人（選填）", "msgId":"LINE 訊息ID（選填，重送不會重複建單）",
+//      "order":{ "site":"工地", "dueDate":"2026-12-05", "contact":"收貨人", "contactTel":"電話", "note":"備註",
+//                "lines":[{ "name":"品名", "size":"尺寸", "spec":"規格", "unit":"支", "qty":20, "remark":"備註" }] },
+//      "text":"判讀出來的原文（選填；沒有 order.lines 時，會用跟電腦版「匯入叫料單」一樣的方式從文字讀材料）" }
+//    回傳 { ok:true, id, no, site, n:品項數 }。
+// 建好的單在電腦版「叫料紀錄」，叫料人顯示「LINE助理」，鈴鐺會跳通知；打開確認、改好按「儲存修改」即可。
+var LINE_WHO = "LINE助理";
+function setupLineKey() {
+  var p = PropertiesService.getScriptProperties();
+  var k = p.getProperty("LINE_KEY");
+  if (!k) { k = Utilities.getUuid().replace(/-/g, ""); p.setProperty("LINE_KEY", k); }
+  Logger.log("LINE_KEY = " + k);
+  return k;
+}
+function resetLineKey() {
+  PropertiesService.getScriptProperties().deleteProperty("LINE_KEY");
+  return setupLineKey();
+}
+function lnQty_(v) {
+  var s = String(v == null ? "" : v).replace(/[０-９．]/g, function (c) { return c === "．" ? "." : String.fromCharCode(c.charCodeAt(0) - 65248); }).replace(/,/g, "");
+  var m = s.match(/\d+(\.\d+)?/);
+  return m ? +m[0] : 0;
+}
+function lnDate_(v) {
+  var t = String(v == null ? "" : v).trim(), p2 = function (x) { return ("0" + x).slice(-2); };
+  if (!t) return "";
+  var m = t.match(/(\d{4})\s*[年\/\-.]\s*(\d{1,2})\s*[月\/\-.]\s*(\d{1,2})/);
+  if (m) return m[1] + "-" + p2(m[2]) + "-" + p2(m[3]);
+  m = t.match(/^(\d{2,3})\s*[年\/\-.]\s*(\d{1,2})\s*[月\/\-.]\s*(\d{1,2})/);
+  if (m) return (+m[1] + 1911) + "-" + p2(m[2]) + "-" + p2(m[3]);
+  m = t.match(/^(\d{1,2})\s*[\/月]\s*(\d{1,2})/);
+  if (m) {
+    var now = new Date(), y = now.getFullYear();
+    if (+m[1] < now.getMonth() + 1 - 6) y++;
+    return y + "-" + p2(m[1]) + "-" + p2(m[2]);
+  }
+  return t;
+}
+function lnLine_(name, qty, unit, ex) {
+  ex = ex || {};
+  var id = "i" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  return { id: id, vk: "c|" + id, ik: "custom", cat: "LINE", name: String(name || "").trim(), size: String(ex.size == null ? "" : ex.size).trim(), spec: String(ex.spec || "").trim(), list: null, priceNote: "", unit: String(unit || "").trim() || "個", qty: lnQty_(qty), price: null, remark: String(ex.remark || "").trim(), arrTime: "", supplier: "" };
+}
+// 和電腦版 impText 同樣的讀法：每行「品名＋數量＋單位」
+function lnParseText_(t, o) {
+  t = String(t || "");
+  var m = t.match(/叫料單\s*[（(]\s*([^）)]+?)\s*[）)]/) || t.match(/(?:工地|工程名稱|案場)\s*[:：]\s*(\S+)/);
+  if (m && !o.site) o.site = m[1];
+  var dm = t.match(/(?:交貨|到貨|要料)(?:日期|日)?\s*[:：]?\s*(\d{2,4}[\/\-.年]\d{1,2}[\/\-.月]\d{1,2}|\d{1,2}[\/月]\d{1,2})/);
+  if (dm && !o.dueDate) o.dueDate = lnDate_(dm[1]);
+  var cm = t.match(/收貨人\s*[:：]\s*([^\s,，0-9]+)\s*([0-9][0-9\-]{7,})?/);
+  if (cm && !o.contact) { o.contact = cm[1]; o.contactTel = o.contactTel || cm[2] || ""; }
+  t.split(/\r?\n/).forEach(function (line) {
+    var l = line.replace(/^\s*(\d+\s*[.、．)）]|[-•・*●▪])\s*/, "").trim();
+    if (!l || /^(📝|📥|📁|https?:)/.test(l) || /^叫料單|^(工地|工程名稱|案場|交貨|到貨|要料|收貨人|電話|備註)\s*(日期|日)?\s*[:：]/.test(l)) return;
+    var mm = l.match(/^(.+?)\s*[×xX*]?\s*([0-9０-９]+(?:\.[0-9]+)?)\s*([^\d\s０-９.,，、]{1,3})\s*$/);
+    if (!mm || !/\S/.test(mm[1]) || /^(下載|共|合計|交貨|到貨|收貨人|電話)/.test(mm[1])) return;
+    o.lines.push(lnLine_(mm[1].replace(/[\s　]+$/, ""), mm[2], mm[3]));
+  });
+}
+function lineOrder_(body) {
+  var key = PropertiesService.getScriptProperties().getProperty("LINE_KEY");
+  if (!key) return { ok: false, error: "後台還沒設定 LINE_KEY：請在 Apps Script 執行一次 setupLineKey" };
+  if (String(body.key || "") !== key) return { ok: false, error: "LINE_KEY 不正確" };
+  var src = body.order || {}, ss = book_();
+  var n = new Date(), tz = "Asia/Taipei";
+  var msgId = String(body.msgId || "").replace(/[^\w\-]/g, "").slice(0, 60);
+  var o = {
+    id: msgId ? "ln" + msgId : "ln" + n.getTime().toString(36) + Math.random().toString(36).slice(2, 6),
+    no: String(src.no || "") || "LN" + Utilities.formatDate(n, tz, "yyyyMMdd-HHmmss"),
+    site: String(src.site || "").trim(), company: String(src.company || "").trim(),
+    orderDate: lnDate_(src.orderDate) || Utilities.formatDate(n, tz, "yyyy-MM-dd"),
+    dueDate: lnDate_(src.dueDate), contact: String(src.contact || "").trim(), contactTel: String(src.contactTel || "").trim(),
+    contact2: String(src.contact2 || "").trim(), contactTel2: String(src.contactTel2 || "").trim(),
+    note: String(src.note || "").trim(), exported: false, lines: [],
+    src: "line", lineFrom: String(body.from || "").trim(), lineText: String(body.text || "").slice(0, 8000), saved: n.getTime()
+  };
+  (src.lines || src.items || []).forEach(function (l) {
+    if (!l) return;
+    var name = String(l.name || l.item || "").trim();
+    if (!name) return;
+    var ln = lnLine_(name, l.qty == null ? l.quantity : l.qty, l.unit, l);
+    if (ln.qty > 0) o.lines.push(ln);
+  });
+  if (!o.lines.length && body.text) lnParseText_(body.text, o);
+  if (!o.lines.length) return { ok: false, error: "讀不到材料：order.lines 是空的，text 裡也找不到「品名＋數量＋單位」" };
+  // 工地：沒寫或寫得不完整時，用工地名單比對；有對到就帶入公司、收貨人
+  var sites = getSites_(ss).filter(function (s) { return !s.off; }), hay = o.site + "\n" + (body.text || "");
+  var site = sites.filter(function (s) { return s.name === o.site; })[0];
+  if (!site) {
+    var best = null;
+    sites.forEach(function (s) { if (s.name && hay.indexOf(s.name) >= 0 && (!best || s.name.length > best.name.length)) best = s; });
+    if (!best && o.site) sites.forEach(function (s) { if (s.name && s.name.indexOf(o.site) >= 0 && (!best || s.name.length < best.name.length)) best = s; });
+    if (best) { site = best; o.site = best.name; }
+  }
+  if (site) {
+    if (!o.company && site.co) o.company = site.co;
+    var pp = (site.ppl || []).filter(function (p) { return p && p[0]; });
+    if (!o.contact && pp[0]) { o.contact = pp[0][0]; o.contactTel = o.contactTel || pp[0][1] || ""; }
+  }
+  if (!o.company) o.company = COMPANIES[0] || "";
+  var tag = "LINE 助理建立" + (o.lineFrom ? "（" + o.lineFrom + "）" : "") + "，請確認";
+  o.note = o.note ? o.note + "；" + tag : tag;
+  var so = orderSheet_(ss), sl = lineSheet_(ss);
+  if (deletedIds_(ss)[o.id]) return { ok: false, error: "這張單已經被刪除過了" };
+  var cur = findOrder_(so, o.id);
+  if (cur && cur.rev) return { ok: true, id: o.id, no: o.no, site: o.site, n: o.lines.length, dup: true };
+  upsert_(so, sl, o, LINE_WHO, 0);
+  return { ok: true, id: o.id, no: o.no, site: o.site, n: o.lines.length, unknownSite: !site };
+}
+// 測試用：在編輯器執行，會建立一張測試單（之後到電腦版刪掉即可）
+function testLineOrder() {
+  var r = lineOrder_({ key: setupLineKey(), from: "測試", text: "工地：測試工地\n交貨日：2026/12/10\n1. 牙條 3分 20 支\n2. PVC 管 1\" 10 支" });
+  Logger.log(JSON.stringify(r));
 }
