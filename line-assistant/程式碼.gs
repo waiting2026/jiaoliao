@@ -1236,12 +1236,14 @@ function backupSourceToDrive() {
 // 辨識完 → 電腦版「叫料紀錄」多一張 LN 開頭的單；在 LINE 用「改／加／刪」修改 → 同一張單跟著更新；
 // 打「不是叫料單」→ 電腦版那張也刪掉。管理員在電腦版改過的單，LINE 這邊就不會再蓋掉。
 // 不會在 LINE 回覆任何訊息；送失敗只寫在「執行項目」記錄裡，不影響原本功能。
+// 和叫料小幫手後台約定的金鑰（直接寫在這裡就不用設定指令碼屬性；公開的程式庫請留空）
+var JIAOLIAO_KEY_FIXED = '';
 var JIAOLIAO_DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwf1DwO6ARo_ePfa3TT3ZPecLmNnqjksK3sPxcIN-5_Obn3mHSQerYo1rRzQRJyNtM/exec';
 
 function syncJiaoliao_(ev, st, del) {
   try {
     var props = PropertiesService.getScriptProperties();
-    var key = props.getProperty('JIAOLIAO_KEY');
+    var key = JIAOLIAO_KEY_FIXED || props.getProperty('JIAOLIAO_KEY');
     if (!key || !st) return null;
     var url = props.getProperty('JIAOLIAO_URL') || JIAOLIAO_DEFAULT_URL;
     // 用叫料單照片的雲端檔案 ID 當這張單的編號：修改、取消都對得到同一張
@@ -1289,7 +1291,7 @@ function syncJiaoliao_(ev, st, del) {
 
 /** 手動測試：把最近一張叫料單送到叫料小幫手電腦版（執行後看「執行記錄」） */
 function testJiaoliao() {
-  if (!PropertiesService.getScriptProperties().getProperty('JIAOLIAO_KEY')) throw new Error('請先在指令碼屬性新增 JIAOLIAO_KEY');
+  if (!JIAOLIAO_KEY_FIXED && !PropertiesService.getScriptProperties().getProperty('JIAOLIAO_KEY')) throw new Error('請先在指令碼屬性新增 JIAOLIAO_KEY');
   var props = PropertiesService.getScriptProperties().getProperties(), last = null, lastKey = '';
   Object.keys(props).forEach(function (k) {
     if (!/^order_/.test(k)) return;

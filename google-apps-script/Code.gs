@@ -1098,6 +1098,8 @@ function alias_(body, who) {
 //    回傳 { ok:true, id, no, site, n:品項數 }。
 // 建好的單在電腦版「叫料紀錄」，叫料人顯示「LINE助理」，鈴鐺會跳通知；打開確認、改好按「儲存修改」即可。
 var LINE_WHO = "LINE助理";
+// 和 LINE 助理約定的金鑰（直接寫在這裡就不用執行 setupLineKey；公開的程式庫請留空）
+var LINE_KEY_FIXED = "";
 function setupLineKey() {
   var p = PropertiesService.getScriptProperties();
   var k = p.getProperty("LINE_KEY");
@@ -1152,7 +1154,7 @@ function lnParseText_(t, o) {
   });
 }
 function lineOrder_(body) {
-  var key = PropertiesService.getScriptProperties().getProperty("LINE_KEY");
+  var key = LINE_KEY_FIXED || PropertiesService.getScriptProperties().getProperty("LINE_KEY");
   if (!key) return { ok: false, error: "後台還沒設定 LINE_KEY：請在 Apps Script 執行一次 setupLineKey" };
   if (String(body.key || "") !== key) return { ok: false, error: "LINE_KEY 不正確" };
   var src = body.order || {}, ss = book_();
