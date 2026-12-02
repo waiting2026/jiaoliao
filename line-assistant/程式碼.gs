@@ -35,6 +35,8 @@ function doPost(e) {
         safeReply_(ev, '⚠️ 處理時發生錯誤：' + err.message);
       }
     });
+    // 順便把之前 Gemini 沒回應的叫料單重新辨識（每 3 分鐘最多一張）
+    try { retryPending_(false); } catch (err) { console.error('重新辨識失敗：' + err); }
   } catch (err) {
     console.error('Webhook 解析失敗：' + err);
   }
@@ -171,6 +173,7 @@ function undoLastOrder_(ev) {
     var id = (st.photoUrl.match(/\/d\/([\w-]+)/) || [])[1];
     if (id) DriveApp.getFileById(id).moveTo(getDailyPhotoFolder_({ timestamp: st.ts, source: ev.source }));
   } catch (err) { console.error(err); }
+  unqueueRetry_(st.photoUrl);
   syncJiaoliao_(ev, st, true); // 叫料小幫手電腦版：刪掉這張
   PropertiesService.getScriptProperties().deleteProperty('order_' + sourceKey_(ev));
   reply_(ev.replyToken, '↩️ 已取消最近一張叫料單：Excel 已移到垃圾桶，照片改存到一般照片資料夾。');
@@ -202,6 +205,8 @@ function processOrderImage_(ev, blob, sender, rec) {
 
   var state = { ts: ev.timestamp || Date.now(), sender: sender, photoUrl: file.getUrl(), xlsxId: '', items: items,
     engine: rec.model || rec.engine };
+  // Gemini 沒回應、改用一般辨識：先標成「待重新辨識」，之後自動用 Gemini 重跑（一般辨識的結果不送電腦版）
+  if (rec.engine === 'drive' && rec.error) state.pending = true;
   writeTotalRows_(ev, state);
 
   // 依叫料單格式產生一個 Excel 檔，存到「叫料單Excel/日期」
@@ -214,13 +219,14 @@ function processOrderImage_(ev, blob, sender, rec) {
     xlsxErr = err.message;
   }
   saveOrderState_(ev, state);
+  if (state.pending) queueRetry_(ev, state);
   syncJiaoliao_(ev, state); // 叫料小幫手電腦版：自動建立叫料單
 
   var out = ['✅ 叫料單辨識完成（共 ' + items.length + ' 項）', ''];
   items.forEach(function (it, i) { out.push((i + 1) + '. ' + itemText_(it)); });
   if (!items.length) out.push('（沒有辨識到文字，請確認照片是否清楚、正面拍攝）');
   if (rec.engine === 'gemini') out.push('\n⚠️ 看不清楚的字會以「？」標示，請核對。');
-  else if (rec.error) out.push('\n⚠️ 精準辨識暫時失敗（' + rec.error.substring(0, 80) + '），這次改用一般辨識，可能有誤，請核對。');
+  else if (rec.error) out.push('\n⚠️ 精準辨識暫時失敗（' + rec.error.substring(0, 80) + '），這次改用一般辨識，可能有誤。稍後會自動用精準辨識重跑，結果會更新到試算表、Excel 和電腦版。');
   else out.push('\n⚠️ 目前是一般辨識，手寫字誤差大。設定 GEMINI_KEY 可改用精準辨識。');
   if (xlsx) out.push('\n📄 Excel 叫料單：' + xlsx.getName() + '\n' + xlsx.getUrl());
   else out.push('\n⚠️ Excel 產生失敗：' + xlsxErr);
@@ -278,7 +284,7 @@ function recognizeOrder_(blob, opts) {
   if (opts.auto) {
     if (!key) return { engine: 'none', items: [], isOrder: false };
     try {
-      var ai = geminiOrder_(blob, key.trim(), true);
+      var ai = geminiRetry_(blob, key.trim(), true);
       console.log('自動判斷：' + (LAST_GEMINI_IS_ORDER ? '是叫料單（' + ai.length + ' 項）' : '不是叫料單'));
       return { engine: 'gemini', model: LAST_GEMINI_MODEL, items: ai, isOrder: LAST_GEMINI_IS_ORDER };
     } catch (err) {
@@ -288,7 +294,7 @@ function recognizeOrder_(blob, opts) {
   }
   if (key) {
     try {
-      var gi = geminiOrder_(blob, key.trim());
+      var gi = geminiRetry_(blob, key.trim());
       return { engine: 'gemini', model: LAST_GEMINI_MODEL, items: gi, isOrder: true };
     } catch (err) {
       console.error('Gemini 辨識失敗，改用一般辨識：' + err);
@@ -592,6 +598,7 @@ function handleEditCommand_(ev, text) {
     reply_(ev.replyToken, '目前沒有可以修改的叫料單（' + ORDER_STATE_DAYS + ' 天內）。請先輸入「叫料單」再傳照片。');
     return true;
   }
+  if (st.pending && op.type !== 'list') { st.pending = false; unqueueRetry_(st.photoUrl); } // 自己改了就不再自動重跑
   var items = st.items, n = items.length, msg = '';
   var logs = [];   // [動作, 項次, 原本內容, 修改後內容]
 
@@ -1245,6 +1252,7 @@ function syncJiaoliao_(ev, st, del) {
     var props = PropertiesService.getScriptProperties();
     var key = JIAOLIAO_KEY_FIXED || props.getProperty('JIAOLIAO_KEY');
     if (!key || !st) return null;
+    if (st.pending && !del) { console.log('一般辨識的結果先不送電腦版，等 Gemini 重新辨識'); return null; }
     var url = props.getProperty('JIAOLIAO_URL') || JIAOLIAO_DEFAULT_URL;
     // 用叫料單照片的雲端檔案 ID 當這張單的編號：修改、取消都對得到同一張
     var pid = (String(st.photoUrl || '').match(/\/d\/([\w-]+)/) || [])[1] || String(st.ts);
@@ -1300,4 +1308,110 @@ function testJiaoliao() {
   if (!last) throw new Error('還沒有叫料單可以測試，請先在 LINE 傳一張叫料單照片');
   var id = lastKey, ev = { timestamp: last.ts, source: /^C/.test(id) ? { type: 'group', groupId: id } : /^R/.test(id) ? { type: 'room', roomId: id } : { type: 'user', userId: id } };
   console.log(JSON.stringify(syncJiaoliao_(ev, last)));
+}
+
+
+// ===== Gemini 沒回應時：自動再試、之後重新辨識 =====
+// 1) 辨識時 Gemini 全部失敗 → 等 20 秒再試一次。
+// 2) 還是失敗 → LINE 照舊先回一般辨識結果，但標成「待重新辨識」，不送電腦版；
+//    之後每次有人在群組傳訊息時，助理會順便用 Gemini 重跑（每 3 分鐘最多一次），
+//    成功就更新總表、Excel 和電腦版那張單（不會在 LINE 回覆）。
+// 3) 要馬上重跑：在 Apps Script 執行 retryPendingNow；要重跑最近一張叫料單：執行 redoLastOrder。
+var RETRY_KEY = 'RETRY_Q';
+var RETRY_GAP_MS = 3 * 60 * 1000;
+var RETRY_MAX_MS = 2 * 86400000;
+
+function geminiRetry_(blob, key, auto) {
+  try {
+    return geminiOrder_(blob, key, auto);
+  } catch (err) {
+    console.error('Gemini 第一次失敗，20 秒後再試：' + err);
+    Utilities.sleep(20000);
+    CacheService.getScriptCache().removeAll(GEMINI_MODELS.map(function (m) { return 'gbusy_' + m[0]; }));
+    return geminiOrder_(blob, key, auto);
+  }
+}
+
+function photoId_(url) { return (String(url || '').match(/\/d\/([\w-]+)/) || [])[1] || ''; }
+function loadRetryQ_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(RETRY_KEY) || '[]'); } catch (e) { return []; } }
+function saveRetryQ_(q) { PropertiesService.getScriptProperties().setProperty(RETRY_KEY, JSON.stringify(q)); }
+
+function queueRetry_(ev, st) {
+  var q = loadRetryQ_(), pid = photoId_(st.photoUrl);
+  if (!pid) return;
+  q = q.filter(function (x) { return x.pid !== pid; });
+  q.push({ pid: pid, key: sourceKey_(ev), source: ev.source, ts: st.ts, sender: st.sender, photoUrl: st.photoUrl, xlsxId: st.xlsxId, added: Date.now(), last: Date.now() });
+  saveRetryQ_(q);
+}
+function unqueueRetry_(photoUrl) {
+  var pid = photoId_(photoUrl), q = loadRetryQ_();
+  var q2 = q.filter(function (x) { return x.pid !== pid; });
+  if (q2.length !== q.length) saveRetryQ_(q2);
+}
+
+/** 用 Gemini 重新辨識一張叫料單照片，成功就更新總表、Excel、狀態和電腦版 */
+function redoOrder_(job) {
+  var key = (PropertiesService.getScriptProperties().getProperty('GEMINI_KEY') || '').trim();
+  if (!key) throw new Error('沒有設定 GEMINI_KEY');
+  var blob = DriveApp.getFileById(job.pid).getBlob();
+  if (!blob.getContentType()) blob.setContentType('image/jpeg');
+  var items = geminiOrder_(blob, key);
+  var ev = { timestamp: job.ts, source: job.source };
+  var cur = null;
+  try { cur = loadOrderState_(ev); } catch (e) {}
+  var same = cur && photoId_(cur.photoUrl) === job.pid;
+  var st = same ? cur : { ts: job.ts, sender: job.sender, photoUrl: job.photoUrl, xlsxId: job.xlsxId || '', items: [] };
+  st.items = items;
+  st.engine = LAST_GEMINI_MODEL;
+  st.pending = false;
+  try { st.xlsxId = createOrderExcel_(ev, items, st.xlsxId || null).getId(); } catch (err) { console.error('更新 Excel 失敗：' + err); }
+  writeTotalRows_(ev, st);
+  if (same) saveOrderState_(ev, st);
+  syncJiaoliao_(ev, st);
+  console.log('重新辨識成功（' + LAST_GEMINI_MODEL + '，' + items.length + ' 項）：\n' +
+    items.map(function (it, i) { return (i + 1) + '. ' + itemText_(it); }).join('\n'));
+  return items;
+}
+
+function retryPending_(force) {
+  var q = loadRetryQ_();
+  if (!q.length) return;
+  var cache = CacheService.getScriptCache();
+  if (!force && cache.get('retry_running')) return;
+  cache.put('retry_running', '1', 300);
+  try {
+    var now = Date.now(), changed = false, keep = [];
+    q.forEach(function (job) {
+      if (now - job.added > RETRY_MAX_MS) { changed = true; return; }        // 太久了就放棄
+      if (!force && (now - job.last < RETRY_GAP_MS || changed)) { keep.push(job); return; } // 一次只重跑一張
+      changed = true;
+      try { redoOrder_(job); }
+      catch (err) { console.error('重新辨識還是失敗，稍後再試：' + err); job.last = now; keep.push(job); }
+    });
+    if (changed) saveRetryQ_(keep);
+  } finally {
+    cache.remove('retry_running');
+  }
+}
+
+/** 手動執行：馬上重跑所有「待重新辨識」的叫料單 */
+function retryPendingNow() {
+  var q = loadRetryQ_();
+  console.log('待重新辨識：' + q.length + ' 張');
+  retryPending_(true);
+  console.log('剩下：' + loadRetryQ_().length + ' 張');
+}
+
+/** 手動執行：把最近一張叫料單用 Gemini 重新辨識，更新試算表、Excel 和電腦版（看「執行記錄」的結果） */
+function redoLastOrder() {
+  var props = PropertiesService.getScriptProperties().getProperties(), last = null, lastKey = '';
+  Object.keys(props).forEach(function (k) {
+    if (!/^order_/.test(k)) return;
+    try { var st = JSON.parse(props[k]); if (!last || st.ts > last.ts) { last = st; lastKey = k.slice(6); } } catch (err) {}
+  });
+  if (!last) throw new Error('找不到叫料單');
+  var src = /^C/.test(lastKey) ? { type: 'group', groupId: lastKey } : /^R/.test(lastKey) ? { type: 'room', roomId: lastKey } : { type: 'user', userId: lastKey };
+  console.log('照片：' + last.photoUrl + '\n原本辨識（' + (last.engine || '') + '）：' + last.items.map(itemText_).join(' / '));
+  redoOrder_({ pid: photoId_(last.photoUrl), key: lastKey, source: src, ts: last.ts, sender: last.sender, photoUrl: last.photoUrl, xlsxId: last.xlsxId, added: Date.now(), last: 0 });
+  unqueueRetry_(last.photoUrl);
 }
