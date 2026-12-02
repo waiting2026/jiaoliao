@@ -5,7 +5,7 @@
 (function(){
   "use strict";
   var CFG_KEY="jiaoliao_sync_cfg";
-  var SYNC_URL="https://script.google.com/macros/s/AKfycbwf1DwO6ARo_ePfa3TT3ZPecLmNnqjksK3sPxcIN-5_Obn3mHSQerYo1rRzQRJyNtM/exec";
+  var SYNC_URL="https://script.google.com/macros/s/AKfycbxQcB325ifXMLRdyureXYkWN0VSLtVPvba_qVZ89hPLT8z2QjPXtteHQoQZuiCqmHMR/exec";
   // 管理員（可以新增、刪除使用人）。後台 Code.gs 也有同一份名單，以後台為準。
   var ADMINS=["李羿萱","蔡鴻基"];
   // 超過這段時間沒有操作就自動登出（5 分鐘）
@@ -14,7 +14,8 @@
 
   function jget(k,d){try{var s=localStorage.getItem(k);return s?JSON.parse(s):d}catch(e){return d}}
   function jset(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
-  function cfg(){var c=jget(CFG_KEY,{});c.url=c.url||SYNC_URL;return c}
+  (function(){var c=jget(CFG_KEY,null);if(c&&c.url&&c.url!==SYNC_URL&&/script\.google\.com/.test(c.url||"")){c.url=SYNC_URL;jset(CFG_KEY,c)}})();
+  function cfg(){var c=jget(CFG_KEY,{});if(!c.url||/script\.google\.com/.test(c.url||""))c.url=SYNC_URL;return c}
   function loggedIn(){var c=cfg();return !!(c.who&&c.code)}
   function unlocked(){return loggedIn()&&!cfg().locked}
   function lastAct(){return +localStorage.getItem(ACT_KEY)||0}

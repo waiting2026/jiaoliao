@@ -135,12 +135,12 @@ button.prc{background:none;cursor:pointer;font:inherit;font-size:13px;color:inhe
 (function(){
 "use strict";
 var CFG_KEY="jiaoliao_sync_cfg",ACT_KEY="jiaoliao_last_act",IDLE_MS=5*60*1000;
-var SYNC_URL="https://script.google.com/macros/s/AKfycbwf1DwO6ARo_ePfa3TT3ZPecLmNnqjksK3sPxcIN-5_Obn3mHSQerYo1rRzQRJyNtM/exec";
+var SYNC_URL="https://script.google.com/macros/s/AKfycbxQcB325ifXMLRdyureXYkWN0VSLtVPvba_qVZ89hPLT8z2QjPXtteHQoQZuiCqmHMR/exec";
 var COMPANIES=["聖和工程有限公司","紘誠水電工程行","澧育有限公司","白鐵工程行"];
 function $(id){return document.getElementById(id)}
 function jget(k,d){try{var s=localStorage.getItem(k);return s?JSON.parse(s):d}catch(e){return d}}
 function jset(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
-function cfg(){var c=jget(CFG_KEY,{});c.url=c.url||SYNC_URL;return c}
+function cfg(){var c=jget(CFG_KEY,{});if(!c.url||/script\.google\.com/.test(c.url||""))c.url=SYNC_URL;return c}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(ch){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]})}
 function touch(){try{localStorage.setItem(ACT_KEY,String(Date.now()))}catch(e){}}
 function idle(){return Date.now()-(+localStorage.getItem(ACT_KEY)||0)>IDLE_MS}
