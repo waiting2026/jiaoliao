@@ -1092,7 +1092,9 @@ function alias_(body, who) {
 //      "from":"傳訊息的人（選填）", "msgId":"LINE 訊息ID（選填，重送不會重複建單）",
 //      "order":{ "site":"工地", "dueDate":"2026-12-05", "contact":"收貨人", "contactTel":"電話", "note":"備註",
 //                "lines":[{ "name":"品名", "size":"尺寸", "spec":"規格", "unit":"支", "qty":20, "remark":"備註" }] },
-//      "text":"判讀出來的原文（選填；沒有 order.lines 時，會用跟電腦版「匯入叫料單」一樣的方式從文字讀材料）" }
+//      "text":"判讀出來的原文（選填；沒有 order.lines 時，會用跟電腦版「匯入叫料單」一樣的方式從文字讀材料）",
+//      "photo":"叫料單照片的雲端硬碟連結（選填）" }
+//    同一個 msgId 再送一次＝更新那張單（管理員在電腦版改過的就不會被蓋掉）；加 "del":true＝刪掉那張單。
 //    回傳 { ok:true, id, no, site, n:品項數 }。
 // 建好的單在電腦版「叫料紀錄」，叫料人顯示「LINE助理」，鈴鐺會跳通知；打開確認、改好按「儲存修改」即可。
 var LINE_WHO = "LINE助理";
@@ -1156,6 +1158,14 @@ function lineOrder_(body) {
   var src = body.order || {}, ss = book_();
   var n = new Date(), tz = "Asia/Taipei";
   var msgId = String(body.msgId || "").replace(/[^\w\-]/g, "").slice(0, 60);
+  // LINE 上打「不是叫料單」：刪掉這張（管理員已經改過的就不動）
+  if (body.del) {
+    if (!msgId) return { ok: false, error: "刪除要給 msgId" };
+    var so0 = orderSheet_(ss), c0 = findOrder_(so0, "ln" + msgId);
+    if (!c0) return { ok: true, done: false };
+    if (c0.rev) return { ok: true, done: false, kept: "管理員已經改過，不刪" };
+    return adminOrder_({ action: "adminDeleteOrder", id: "ln" + msgId, owner: LINE_WHO }, LINE_WHO);
+  }
   var o = {
     id: msgId ? "ln" + msgId : "ln" + n.getTime().toString(36) + Math.random().toString(36).slice(2, 6),
     no: String(src.no || "") || "LN" + Utilities.formatDate(n, tz, "yyyyMMdd-HHmmss"),
@@ -1164,14 +1174,15 @@ function lineOrder_(body) {
     dueDate: lnDate_(src.dueDate), contact: String(src.contact || "").trim(), contactTel: String(src.contactTel || "").trim(),
     contact2: String(src.contact2 || "").trim(), contactTel2: String(src.contactTel2 || "").trim(),
     note: String(src.note || "").trim(), exported: false, lines: [],
-    src: "line", lineFrom: String(body.from || "").trim(), lineText: String(body.text || "").slice(0, 8000), saved: n.getTime()
+    src: "line", lineFrom: String(body.from || "").trim(), lineText: String(body.text || "").slice(0, 8000),
+    linePhoto: /^https:\/\/(drive|docs)\.google\.com\//.test(String(body.photo || "")) ? String(body.photo) : "", saved: n.getTime()
   };
   (src.lines || src.items || []).forEach(function (l) {
     if (!l) return;
     var name = String(l.name || l.item || "").trim();
     if (!name) return;
-    var ln = lnLine_(name, l.qty == null ? l.quantity : l.qty, l.unit, l);
-    if (ln.qty > 0) o.lines.push(ln);
+    // 數量沒辨識到的也留著（數量 0），電腦版存檔前會提醒補數量
+    o.lines.push(lnLine_(name, l.qty == null ? l.quantity : l.qty, l.unit, l));
   });
   if (!o.lines.length && body.text) lnParseText_(body.text, o);
   if (!o.lines.length) return { ok: false, error: "讀不到材料：order.lines 是空的，text 裡也找不到「品名＋數量＋單位」" };
@@ -1196,6 +1207,7 @@ function lineOrder_(body) {
   if (deletedIds_(ss)[o.id]) return { ok: false, error: "這張單已經被刪除過了" };
   var cur = findOrder_(so, o.id);
   if (cur && cur.rev) return { ok: true, id: o.id, no: o.no, site: o.site, n: o.lines.length, dup: true };
+  if (cur && cur.data) { try { var old = JSON.parse(cur.data); if (old.no) o.no = old.no; if (old.orderDate) o.orderDate = old.orderDate; } catch (e) {} }
   upsert_(so, sl, o, LINE_WHO, 0);
   return { ok: true, id: o.id, no: o.no, site: o.site, n: o.lines.length, unknownSite: !site };
 }
