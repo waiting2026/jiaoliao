@@ -37,6 +37,8 @@ function doPost(e) {
     });
     // 順便把之前 Gemini 沒回應的叫料單重新辨識（每 3 分鐘最多一張）
     try { retryPending_(false); } catch (err) { console.error('重新辨識失敗：' + err); }
+    // 每天一次：檢討被人修改過的叫料單，學到的規則下次辨識會用上
+    try { learnDaily_(); } catch (err) { console.error('自我學習失敗：' + err); }
   } catch (err) {
     console.error('Webhook 解析失敗：' + err);
   }
@@ -333,7 +335,7 @@ function geminiBody_(blob, auto) {
   if (auto) schemaProps.is_order = { type: 'BOOLEAN' };
   return {
     contents: [{ parts: [
-      { text: (auto ? GEMINI_AUTO_PROMPT : '') + GEMINI_PROMPT },
+      { text: (auto ? GEMINI_AUTO_PROMPT : '') + geminiPrompt_() },
       { inline_data: { mime_type: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) } }
     ] }],
     generationConfig: {
@@ -693,7 +695,7 @@ function siteTabName_(src) {
 /** 工地分頁：左邊「品項統計」（同品項同單位加總），右邊「叫料明細」；都用公式從「叫料明細」自動帶出 */
 function ensureSiteTab_(ss, src, force) {
   var name = siteTabName_(src);
-  if (!name || name === DETAIL_TAB || name === OVERVIEW_TAB || name === EDIT_LOG_TAB) return;
+  if (!name || name === DETAIL_TAB || name === OVERVIEW_TAB || name === EDIT_LOG_TAB || LEARN_TABS.indexOf(name) >= 0) return;
   var sh = ss.getSheetByName(name);
   if (sh && !force) return;
   ensureOverviewTab_(ss);
@@ -1414,4 +1416,344 @@ function redoLastOrder() {
   console.log('照片：' + last.photoUrl + '\n原本辨識（' + (last.engine || '') + '）：' + last.items.map(itemText_).join(' / '));
   redoOrder_({ pid: photoId_(last.photoUrl), key: lastKey, source: src, ts: last.ts, sender: last.sender, photoUrl: last.photoUrl, xlsxId: last.xlsxId, added: Date.now(), last: 0 });
   unqueueRetry_(last.photoUrl);
+}
+
+
+// ===== 自我學習：從大家的修改找出辨識哪裡錯，整理成規則，下次辨識自動用上 =====
+// 資料來源：
+//   1) LINE 上用「改／加／刪」修改的紀錄（試算表「修改紀錄」分頁）
+//   2) 管理員在叫料小幫手電腦版按「儲存修改」的 LINE 單（原樣儲存＝辨識全對，也會算進準確度）
+// 每天第一則訊息進來時自動跑一次（也可以手動執行 learnNow）：
+//   Gemini 看照片、原本辨識、改好的結果 → 判斷每個差異是不是辨識錯、為什麼錯 → 寫進「辨識檢討」
+//   → 通用的提醒寫進「辨識規則」（重複出現會累加次數）→ 之後辨識叫料單時，啟用中的規則會加進給 Gemini 的說明
+//   → 「準確度」分頁記錄每張單辨識對了幾成，「複測」會拿改好的舊單重新辨識，看規則有沒有讓辨識變準
+// 規則不對：到「辨識規則」分頁把那一列「啟用」取消打勾即可（之後也不會再學類似的規則）。
+var LEARN_TABS = ['辨識規則', '辨識檢討', '準確度', '複測題庫'];
+var LEARN_HEAD = {
+  '辨識規則': ['規則（加進給 AI 的說明）', '類型', '次數', '啟用', '最近一次', '例子（原本 → 正確）', '照片'],
+  '辨識檢討': ['檢討時間', '來源', '工地', '原本辨識', '正確', '錯誤類型', '原因', '學到的規則', '辨識模型', '照片'],
+  '準確度': ['時間', '種類', '來源', '工地', '品項數', '辨識錯的項數', '正確率', '當時規則數', '照片'],
+  '複測題庫': ['照片ID', '正確內容（照片上實際寫的，每行一項）', '加入時間', '最近複測', '最近正確率', '工地']
+};
+var LEARN_MAX_RULES = 40;              // 給 AI 的規則最多幾條（次數多的優先）
+var LEARN_CASES_PER_RUN = 4;           // 每次最多檢討幾張單（省 Gemini 免費額度）
+var LEARN_SELFTEST_PER_RUN = 2;        // 每次最多複測幾張
+var LEARN_TIME_LIMIT_MS = 150000;      // 每次最多跑 2.5 分鐘，剩下的下次繼續
+var NOT_RECOG_TYPES = ['改成型錄名稱', '叫料內容調整'];  // 不算辨識錯
+
+function learnSheet_(name) {
+  var ss = getSheet_().getParent();
+  var sh = ss.getSheetByName(name);
+  if (sh) return sh;
+  sh = ss.insertSheet(name);
+  var head = LEARN_HEAD[name];
+  sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#cfe2f3');
+  sh.setFrozenRows(1);
+  sh.setColumnWidth(1, name === '辨識規則' ? 420 : 140);
+  if (name === '辨識檢討') { sh.setColumnWidth(4, 220); sh.setColumnWidth(5, 220); sh.setColumnWidth(7, 260); sh.setColumnWidth(8, 300); }
+  if (name === '複測題庫') sh.setColumnWidth(2, 360);
+  return sh;
+}
+
+/** 讀「辨識規則」：[{row, rule, type, count, on, ex}] */
+function learnedRules_() {
+  var sh = learnSheet_('辨識規則'), n = sh.getLastRow() - 1;
+  if (n < 1) return [];
+  return sh.getRange(2, 1, n, 7).getValues().map(function (r, i) {
+    return { row: i + 2, rule: String(r[0]).trim(), type: String(r[1]), count: Number(r[2]) || 0, on: r[3] === true || String(r[3]).toUpperCase() === 'TRUE', ex: String(r[5]) };
+  }).filter(function (r) { return r.rule; });
+}
+
+/** 給 Gemini 的辨識說明＝原本的 GEMINI_PROMPT＋學到的規則＋品名對照表已確認的簡稱（快取 10 分鐘） */
+function geminiPrompt_() {
+  var cache = CacheService.getScriptCache();
+  var extra = cache.get('learned_prompt');
+  if (extra === null) {
+    extra = '';
+    try {
+      var rules = learnedRules_().filter(function (r) { return r.on; })
+        .sort(function (a, b) { return b.count - a.count || b.row - a.row; }).slice(0, LEARN_MAX_RULES);
+      if (rules.length) extra += '\n8. 從過去辨識錯誤學到的提醒（這些地方以前讀錯過，請特別注意）：\n' +
+        rules.map(function (r) { return '   - ' + r.rule; }).join('\n');
+    } catch (err) { console.error('讀辨識規則失敗：' + err); }
+    try {
+      var ss = getNameMapSheet_(), sh = ss && ss.getSheetByName('簡稱對照');
+      if (sh && sh.getLastRow() > 1) {
+        var names = sh.getRange(2, 1, sh.getLastRow() - 1, 7).getValues()
+          .filter(function (r) { return String(r[6]).trim() === '已確認' && String(r[0]).trim(); })
+          .map(function (r) { return String(r[0]).trim(); });
+        if (names.length) extra += '\n9. 這家公司師傅常用的簡寫（幫你認字用；照片寫什麼就抄什麼，不要換成全名）：' + names.slice(0, 80).join('、');
+      }
+    } catch (err) { console.error('讀品名對照表失敗：' + err); }
+    cache.put('learned_prompt', extra, 600);
+  }
+  return GEMINI_PROMPT + extra;
+}
+
+/** 呼叫 Gemini（看照片＋文字，回傳 JSON）；分析用，模型思考多一點 */
+function geminiAsk_(promptText, blob, schema) {
+  var key = (PropertiesService.getScriptProperties().getProperty('GEMINI_KEY') || '').trim();
+  if (!key) throw new Error('沒有設定 GEMINI_KEY');
+  var parts = [{ text: promptText }];
+  if (blob) parts.push({ inline_data: { mime_type: blob.getContentType() || 'image/jpeg', data: Utilities.base64Encode(blob.getBytes()) } });
+  var models = [['gemini-3.5-flash', 'medium'], ['gemini-3.5-flash', 'low'], ['gemini-3.5-flash-lite', 'low'], ['gemini-flash-lite-latest', 'low']];
+  var lastErr = '';
+  for (var i = 0; i < models.length; i++) {
+    var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i][0] + ':generateContent', {
+      method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': key }, muteHttpExceptions: true,
+      payload: JSON.stringify({ contents: [{ parts: parts }], generationConfig: {
+        temperature: 0, maxOutputTokens: 16000, responseMimeType: 'application/json', responseSchema: schema,
+        thinkingConfig: { thinkingLevel: models[i][1] } } })
+    });
+    if (res.getResponseCode() !== 200) { lastErr += models[i][0] + ' ' + res.getResponseCode() + '；'; continue; }
+    var cand = (JSON.parse(res.getContentText()).candidates || [])[0];
+    var txt = ((cand && cand.content && cand.content.parts) || []).filter(function (p) { return !p.thought; }).map(function (p) { return p.text || ''; }).join('');
+    if (!txt) { lastErr += models[i][0] + ' 沒有內容；'; continue; }
+    return { json: JSON.parse(txt.replace(/^\s*```(?:json)?\s*/, '').replace(/\s*```\s*$/, '')), model: models[i][0] };
+  }
+  throw new Error('Gemini 暫時無法使用：' + lastErr);
+}
+
+var LEARN_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    diffs: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+      original: { type: 'STRING' }, correct: { type: 'STRING' }, type: { type: 'STRING' },
+      reason: { type: 'STRING' }, rule: { type: 'STRING' } }, required: ['original', 'correct', 'type', 'reason', 'rule'] } },
+    correct_items: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+      item: { type: 'STRING' }, qty: { type: 'STRING' }, unit: { type: 'STRING' } }, required: ['item'] } }
+  },
+  required: ['diffs', 'correct_items']
+};
+
+/** 請 Gemini 檢討一張單：看照片，比較「原本辨識」和「人改好的」 */
+function analyzeCase_(c, rules) {
+  var on = rules.filter(function (r) { return r.on; }).map(function (r) { return '- ' + r.rule; });
+  var off = rules.filter(function (r) { return !r.on; }).map(function (r) { return '- ' + r.rule; });
+  var prompt = [
+    '你是叫料單辨識的品管。照片是一張台灣水電工程的手寫或印刷「叫料單」。',
+    '下面是 AI 原本的辨識結果，以及採購人員修正後的內容。請對照照片，找出每一個差異，判斷原因。',
+    '',
+    '【AI 原本的辨識結果】', c.orig || '（沒有）', '',
+    '【人工修正】', c.fixed || '（沒有）', '',
+    '對每一個差異輸出一筆 diffs：',
+    '- original：原本辨識的那一項（漏抓就留空）；correct：修正後的那一項（多抓就留空）。',
+    '- type 只能是這幾種：看錯字、漏抓、多抓、數量錯、單位錯、合併或拆錯、改成型錄名稱、叫料內容調整。',
+    '  「改成型錄名稱」＝照片上的字其實讀對了，只是採購把師傅寫法換成型錄正式品名；',
+    '  「叫料內容調整」＝照片上本來就這樣寫，是採購自己決定改數量、刪掉不買或加買（不是辨識錯）。',
+    '  請仔細看照片判斷，不要把採購的調整當成辨識錯。',
+    '- reason：一句話說明為什麼會讀錯（例如字跡哪裡像別的字、版面哪裡容易漏看）。',
+    '- rule：給辨識 AI 的一句「通用」提醒（30 字左右），要能幫助以後別張單也讀對，針對手寫字形、常見寫法或版面，',
+    '  不要只寫這一張單的內容。type 是「改成型錄名稱」「叫料內容調整」時 rule 留空。',
+    '  如果和下面「現有規則」意思一樣，rule 請直接照抄那條現有規則的原文。',
+    '  不要提出和「被停用的規則」類似的規則（那些是人工判斷錯誤的規則）。',
+    '另外輸出 correct_items：照片上「實際寫的」所有品項（照原文寫法抄、但修正辨識錯誤，不要換成型錄名稱），由上到下，每項 item / qty / unit。',
+    '',
+    '【現有規則】', on.length ? on.join('\n') : '（沒有）', '',
+    '【被停用的規則】', off.length ? off.join('\n') : '（沒有）'
+  ].join('\n');
+  return geminiAsk_(prompt, c.blob, LEARN_SCHEMA);
+}
+
+function normText_(s) {
+  return String(s || '').replace(/[！-～]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 65248); })
+    .replace(/[\s　"”″'’]/g, '').replace(/[xX×＊*]/g, 'x').toLowerCase();
+}
+/** 比較辨識結果和正確答案：回傳 { total, wrong }（品名＋數量都對才算對） */
+function compareItems_(rec, truth) {
+  var used = {}, ok = 0;
+  truth.forEach(function (t) {
+    var tn = normText_(t.item), tq = String(t.qty || '').replace(/\D+$/, '');
+    for (var i = 0; i < rec.length; i++) {
+      if (used[i]) continue;
+      if (normText_(rec[i].item) === tn && String(rec[i].qty || '').replace(/\D+$/, '') === tq) { used[i] = 1; ok++; return; }
+    }
+  });
+  var total = Math.max(truth.length, rec.length);
+  return { total: total, wrong: total - ok };
+}
+
+/** 把一筆檢討結果寫進「辨識檢討」「辨識規則」「準確度」「複測題庫」 */
+function saveLesson_(c, res, rules) {
+  var now = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy/MM/dd HH:mm');
+  var diffs = (res.json.diffs || []).filter(function (d) { return d.original || d.correct; });
+  var rev = learnSheet_('辨識檢討');
+  if (diffs.length) {
+    rev.getRange(rev.getLastRow() + 1, 1, diffs.length, 10).setValues(diffs.map(function (d) {
+      return [now, c.source, c.site, d.original, d.correct, d.type, d.reason, d.rule, c.model || '', c.photo];
+    }));
+  }
+  // 規則：一樣的就加次數，新的加一列（預設啟用）
+  var sh = learnSheet_('辨識規則');
+  diffs.forEach(function (d) {
+    var rule = String(d.rule || '').trim();
+    if (!rule || NOT_RECOG_TYPES.indexOf(d.type) >= 0) return;
+    var ex = (d.original || '（漏抓）') + ' → ' + (d.correct || '（多抓）');
+    var hit = rules.filter(function (r) { return normText_(r.rule) === normText_(rule); })[0];
+    if (hit) {
+      if (!hit.on) return;   // 被停用的不要再加
+      hit.count++;
+      sh.getRange(hit.row, 3).setValue(hit.count);
+      sh.getRange(hit.row, 5).setValue(now);
+      sh.getRange(hit.row, 6).setValue(String(ex + (hit.ex ? '；' + hit.ex : '')).slice(0, 300));
+      hit.ex = ex;
+    } else {
+      var row = sh.getLastRow() + 1;
+      sh.getRange(row, 1, 1, 7).setValues([[rule, d.type, 1, true, now, ex, c.photo]]);
+      sh.getRange(row, 4).insertCheckboxes().setValue(true);
+      rules.push({ row: row, rule: rule, type: d.type, count: 1, on: true, ex: ex });
+    }
+  });
+  CacheService.getScriptCache().remove('learned_prompt');
+  // 準確度
+  var wrong = diffs.filter(function (d) { return NOT_RECOG_TYPES.indexOf(d.type) < 0; }).length;
+  var total = Math.max(c.count || 0, (res.json.correct_items || []).length, wrong, 1);
+  var acc = learnSheet_('準確度');
+  acc.appendRow([now, '實際', c.source, c.site, total, wrong, Math.max(0, 1 - wrong / total), rules.filter(function (r) { return r.on; }).length, c.photo]);
+  acc.getRange(acc.getLastRow(), 7).setNumberFormat('0%');
+  // 複測題庫：照片上實際寫的內容
+  var items = (res.json.correct_items || []).filter(function (it) { return String(it.item || '').trim(); });
+  if (items.length && c.pid) {
+    var bank = learnSheet_('複測題庫'), n = bank.getLastRow() - 1;
+    var ids = n > 0 ? bank.getRange(2, 1, n, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+    var text = items.map(function (it) { return it.item + '｜' + (it.qty || '') + '｜' + (it.unit || ''); }).join('\n');
+    var at = ids.indexOf(c.pid);
+    if (at >= 0) bank.getRange(at + 2, 2).setValue(text);
+    else bank.appendRow([c.pid, text, now, '', '', c.site]);
+  }
+  return { diffs: diffs.length, wrong: wrong };
+}
+
+/** 收集還沒檢討過的案例（LINE 修改紀錄＋電腦版修正），回傳 [{key, pid, photo, orig, fixed, source, site, count, model}] */
+function collectCases_() {
+  var props = PropertiesService.getScriptProperties(), cases = [];
+  // 1) LINE 修改紀錄：同一張照片的修改合在一起；最後一次修改超過 30 分鐘才檢討（等人改完）
+  var log = getEditLogSheet_(getSheet_().getParent());
+  var done = Number(props.getProperty('LEARN_EDIT_ROW') || 1), last = log.getLastRow();
+  if (last > done) {
+    var rows = log.getRange(done + 1, 1, last - done, 10).getValues(), groups = {}, order = [], cut = done;
+    var fresh = Date.now() - 30 * 60000;
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i], t = r[0] instanceof Date ? r[0].getTime() : new Date(String(r[0]).replace(/\//g, '-').replace(' ', 'T') + ':00+08:00').getTime();
+      if (t > fresh) break;
+      cut = done + 1 + i;
+      var photo = String(r[9]);
+      if (!groups[photo]) { groups[photo] = { source: 'LINE 修改', site: String(r[1]), model: String(r[7]), photo: photo, lines: [], first: cut }; order.push(photo); }
+      var act = String(r[3]);
+      groups[photo].lines.push(act.indexOf('新增') === 0 ? '漏抓、補上：' + r[6] : act.indexOf('刪除') === 0 ? '多抓、刪掉：' + r[5] : '第 ' + r[4] + ' 項 原本「' + r[5] + '」改成「' + r[6] + '」');
+    }
+    order.forEach(function (ph, k) {
+      var g = groups[ph], nxt = order[k + 1];
+      // 檢討完這張，游標移到下一張照片第一筆修改的前一列（全部做完就移到最後）
+      var cur = nxt ? groups[nxt].first - 1 : cut;
+      cases.push({ key: 'edit:' + cur, cursor: { LEARN_EDIT_ROW: cur }, pid: photoId_(ph), photo: ph, source: g.source, site: g.site, model: g.model,
+        orig: '（只列出被改的項目）', fixed: g.lines.join('\n'), count: countPhotoRows_(ph) });
+    });
+    if (!order.length && cut > done) props.setProperty('LEARN_EDIT_ROW', String(cut));
+  }
+  // 2) 電腦版修正
+  var key = JIAOLIAO_KEY_FIXED || props.getProperty('JIAOLIAO_KEY');
+  if (key) {
+    try {
+      var url = props.getProperty('JIAOLIAO_URL') || JIAOLIAO_DEFAULT_URL;
+      var since = Number(props.getProperty('LEARN_FIX_AT') || 0);
+      var res = JSON.parse(UrlFetchApp.fetch(url, { method: 'post', contentType: 'text/plain;charset=utf-8', muteHttpExceptions: true, followRedirects: true,
+        payload: JSON.stringify({ action: 'lineFixes', key: key, since: since }) }).getContentText());
+      if (res.ok) (res.fixes || []).forEach(function (f) {
+        var fixed = f.final.map(function (l) { return l.item + ' ' + (l.qty === '' || l.qty == null ? '' : l.qty) + (l.unit || '') + (l.catalog ? '（已換成型錄品名）' : ''); }).join('\n');
+        cases.push({ key: 'fix:' + f.at, cursor: { LEARN_FIX_AT: f.at }, pid: f.pid, photo: f.photo || ('https://drive.google.com/file/d/' + f.pid + '/view'),
+          source: '電腦版修正（' + (f.by || '管理員') + '）', site: f.site, orig: f.orig, fixed: fixed, count: f.final.length,
+          same: normText_(f.orig.replace(/^\d+\.\s*/gm, '')) === normText_(f.final.map(function (l) { return l.item + ' ' + l.qty + l.unit; }).join('\n')) });
+      });
+      else console.error('拿電腦版修正失敗：' + res.error);
+    } catch (err) { console.error('拿電腦版修正失敗：' + err); }
+  }
+  return cases;
+}
+function countPhotoRows_(photo) {
+  var sh = getSheet_(), n = sh.getLastRow() - 1;
+  if (n < 1) return 0;
+  return sh.getRange(2, 8, n, 1).getValues().filter(function (r) { return r[0] === photo; }).length;
+}
+
+/** 複測：拿題庫裡的舊單，用「目前的規則」重新辨識，看正確率 */
+function selfTest_(limit, t0) {
+  var bank = learnSheet_('複測題庫'), n = bank.getLastRow() - 1, out = [];
+  if (n < 1) return out;
+  var rows = bank.getRange(2, 1, n, 6).getValues().map(function (r, i) { return { row: i + 2, pid: String(r[0]), truth: String(r[1]), lastAt: r[3] instanceof Date ? r[3].getTime() : 0, site: String(r[5]) }; })
+    .filter(function (r) { return r.pid && r.truth; })
+    .sort(function (a, b) { return a.lastAt - b.lastAt; });   // 最久沒測的先測
+  var key = (PropertiesService.getScriptProperties().getProperty('GEMINI_KEY') || '').trim();
+  var ruleCount = learnedRules_().filter(function (r) { return r.on; }).length;
+  for (var i = 0; i < rows.length && out.length < limit && Date.now() - t0 < LEARN_TIME_LIMIT_MS; i++) {
+    var r = rows[i];
+    try {
+      var blob = DriveApp.getFileById(r.pid).getBlob();
+      if (!blob.getContentType()) blob.setContentType('image/jpeg');
+      var rec = geminiOrder_(blob, key);
+      var truth = r.truth.split('\n').map(function (l) { var p = l.split('｜'); return { item: p[0], qty: p[1] || '', unit: p[2] || '' }; });
+      var cmp = compareItems_(rec, truth), rate = Math.max(0, 1 - cmp.wrong / Math.max(cmp.total, 1));
+      var now = new Date();
+      bank.getRange(r.row, 4, 1, 2).setValues([[now, rate]]);
+      bank.getRange(r.row, 5).setNumberFormat('0%');
+      var acc = learnSheet_('準確度');
+      acc.appendRow([Utilities.formatDate(now, CONFIG.TIMEZONE, 'yyyy/MM/dd HH:mm'), '複測', LAST_GEMINI_MODEL, r.site, cmp.total, cmp.wrong, rate, ruleCount, 'https://drive.google.com/file/d/' + r.pid + '/view']);
+      acc.getRange(acc.getLastRow(), 7).setNumberFormat('0%');
+      out.push(r.site + ' 複測正確率 ' + Math.round(rate * 100) + '%（' + cmp.total + ' 項錯 ' + cmp.wrong + ' 項）');
+    } catch (err) { out.push('複測失敗：' + err); break; }
+  }
+  return out;
+}
+
+/** 跑一次自我學習（檢討新案例＋複測），回傳摘要文字 */
+function learnRun_(force) {
+  var cache = CacheService.getScriptCache();
+  if (!force && cache.get('learn_running')) return '';
+  cache.put('learn_running', '1', 400);
+  var t0 = Date.now(), props = PropertiesService.getScriptProperties(), log = [];
+  try {
+    var cases = collectCases_(), rules = learnedRules_(), n = 0;
+    for (var i = 0; i < cases.length; i++) {
+      var c = cases[i];
+      if (n >= LEARN_CASES_PER_RUN || Date.now() - t0 > LEARN_TIME_LIMIT_MS) break;
+      if (c.same) {   // 電腦版原樣儲存＝辨識全對
+        var acc = learnSheet_('準確度');
+        acc.appendRow([Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy/MM/dd HH:mm'), '實際', c.source, c.site, c.count, 0, 1, rules.filter(function (r) { return r.on; }).length, c.photo]);
+        acc.getRange(acc.getLastRow(), 7).setNumberFormat('0%');
+        log.push(c.site + '：管理員沒改，辨識全對');
+      } else {
+        try {
+          c.blob = DriveApp.getFileById(c.pid).getBlob();
+          if (!c.blob.getContentType()) c.blob.setContentType('image/jpeg');
+        } catch (err) { log.push('找不到照片，略過：' + c.photo); c.blob = null; }
+        if (c.blob) {
+          var res;
+          try { res = analyzeCase_(c, rules); } catch (err) { log.push('檢討失敗，下次再試：' + err); break; }
+          n++;
+          var r = saveLesson_(c, res, rules);
+          log.push(c.site + '（' + c.source + '）：' + r.diffs + ' 個差異，其中 ' + r.wrong + ' 個是辨識錯');
+        }
+      }
+      Object.keys(c.cursor).forEach(function (k) { props.setProperty(k, String(c.cursor[k])); });
+    }
+    if (!cases.length) log.push('沒有新的修改可以檢討');
+    log = log.concat(selfTest_(LEARN_SELFTEST_PER_RUN, t0));
+    props.setProperty('LEARN_LAST', String(Date.now()));
+  } finally {
+    cache.remove('learn_running');
+  }
+  return log.join('\n');
+}
+
+function learnDaily_() {
+  var last = Number(PropertiesService.getScriptProperties().getProperty('LEARN_LAST') || 0);
+  if (Date.now() - last < 20 * 3600000) return;
+  console.log('自我學習：\n' + learnRun_(false));
+}
+
+/** 手動執行：馬上跑一次自我學習，結果看「執行記錄」和試算表的「辨識規則」「辨識檢討」「準確度」分頁 */
+function learnNow() {
+  ['辨識規則', '辨識檢討', '準確度', '複測題庫'].forEach(learnSheet_);
+  console.log(learnRun_(true) || '（沒有東西可以做）');
+  console.log('目前啟用的規則：\n' + learnedRules_().filter(function (r) { return r.on; }).map(function (r) { return r.count + ' 次｜' + r.rule; }).join('\n'));
 }
