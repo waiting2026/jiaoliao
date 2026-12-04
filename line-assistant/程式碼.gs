@@ -1547,7 +1547,9 @@ function analyzeCase_(c, rules) {
     '  不要只寫這一張單的內容。type 是「改成型錄名稱」「叫料內容調整」時 rule 留空。',
     '  如果和下面「現有規則」意思一樣，rule 請直接照抄那條現有規則的原文。',
     '  不要提出和「被停用的規則」類似的規則（那些是人工判斷錯誤的規則）。',
-    '另外輸出 correct_items：照片上「實際寫的」所有品項（照原文寫法抄、但修正辨識錯誤，不要換成型錄名稱），由上到下，每項 item / qty / unit。',
+    '另外輸出 correct_items：這張照片「辨識 AI 應該輸出的正確結果」，所有品項由上到下，每項 item / qty / unit。',
+    '  ＝原本辨識結果，套用人工修正裡「屬於辨識錯」的部分（看錯字、漏抓、多抓、數量錯、單位錯、合併或拆錯，包含把標頭的材質等補進品項），',
+    '  但「不要」套用「改成型錄名稱」「叫料內容調整」；照片上的寫法不要換成型錄正式品名。',
     '',
     '【現有規則】', on.length ? on.join('\n') : '（沒有）', '',
     '【被停用的規則】', off.length ? off.join('\n') : '（沒有）'
@@ -1555,28 +1557,44 @@ function analyzeCase_(c, rules) {
   return geminiAsk_(prompt, c.blob, LEARN_SCHEMA);
 }
 
+var VARIANT_CHARS = { '双': '雙', '鉄': '鐵', '铁': '鐵', '锌': '鋅', '钢': '鋼', '銹': '鏽', '鈎': '鉤', '头': '頭', '只': '個', '号': '號', '吋': '"', '寸': '"' };
 function normText_(s) {
   return String(s || '').replace(/[！-～]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 65248); })
-    .replace(/[\s　"”″'’]/g, '').replace(/[xX×＊*]/g, 'x').toLowerCase();
+    .replace(/[双鉄铁锌钢銹鈎头只号吋寸]/g, function (ch) { return VARIANT_CHARS[ch]; })
+    .replace(/[\s　"”″'’()（）]/g, '').replace(/[xX×＊*]/g, 'x').replace(/度/g, '°').toLowerCase();
+}
+/** 兩段文字有多像（0～1，用相鄰兩字比對） */
+function similar_(a, b) {
+  a = normText_(a); b = normText_(b);
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  var grams = function (t) { var m = {}; for (var i = 0; i < t.length - 1; i++) { var g = t.substr(i, 2); m[g] = (m[g] || 0) + 1; } return m; };
+  var ga = grams(a), gb = grams(b), hit = 0;
+  Object.keys(ga).forEach(function (g) { if (gb[g]) hit += Math.min(ga[g], gb[g]); });
+  return 2 * hit / (a.length - 1 + b.length - 1);
 }
 /** 比較辨識結果和正確答案：回傳 { total, wrong }（品名＋數量都對才算對） */
 function compareItems_(rec, truth) {
-  var used = {}, ok = 0;
+  // 品名很像（85% 以上）且數量一樣就算對；寫法小差異（雙／双、空格、引號）不算錯
+  var used = {}, ok = 0, num = function (q) { var m = String(q == null ? '' : q).match(/\d+(\.\d+)?/); return m ? Number(m[0]) : ''; };
   truth.forEach(function (t) {
-    var tn = normText_(t.item), tq = String(t.qty || '').replace(/\D+$/, '');
+    var best = -1, bestSim = 0.85;
     for (var i = 0; i < rec.length; i++) {
-      if (used[i]) continue;
-      if (normText_(rec[i].item) === tn && String(rec[i].qty || '').replace(/\D+$/, '') === tq) { used[i] = 1; ok++; return; }
+      if (used[i] || num(rec[i].qty) !== num(t.qty)) continue;
+      var sim = similar_(rec[i].item, t.item);
+      if (sim >= bestSim) { bestSim = sim; best = i; }
     }
+    if (best >= 0) { used[best] = 1; ok++; }
   });
   var total = Math.max(truth.length, rec.length);
   return { total: total, wrong: total - ok };
 }
 
 /** 把一筆檢討結果寫進「辨識檢討」「辨識規則」「準確度」「複測題庫」 */
-function saveLesson_(c, res, rules) {
+function saveLesson_(c, res, rules, bankOnly) {
   var now = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy/MM/dd HH:mm');
   var diffs = (res.json.diffs || []).filter(function (d) { return d.original || d.correct; });
+  if (bankOnly) { saveBank_(c, res, now); return { diffs: diffs.length, wrong: 0 }; }
   var rev = learnSheet_('辨識檢討');
   if (diffs.length) {
     rev.getRange(rev.getLastRow() + 1, 1, diffs.length, 10).setValues(diffs.map(function (d) {
@@ -1611,7 +1629,12 @@ function saveLesson_(c, res, rules) {
   var acc = learnSheet_('準確度');
   acc.appendRow([now, '實際', c.source, c.site, total, wrong, Math.max(0, 1 - wrong / total), rules.filter(function (r) { return r.on; }).length, c.photo]);
   acc.getRange(acc.getLastRow(), 7).setNumberFormat('0%');
-  // 複測題庫：照片上實際寫的內容
+  saveBank_(c, res, now);
+  return { diffs: diffs.length, wrong: wrong };
+}
+
+/** 複測題庫：這張照片的正確辨識結果 */
+function saveBank_(c, res, now) {
   var items = (res.json.correct_items || []).filter(function (it) { return String(it.item || '').trim(); });
   if (items.length && c.pid) {
     var bank = learnSheet_('複測題庫'), n = bank.getLastRow() - 1;
@@ -1621,53 +1644,85 @@ function saveLesson_(c, res, rules) {
     if (at >= 0) bank.getRange(at + 2, 2).setValue(text);
     else bank.appendRow([c.pid, text, now, '', '', c.site]);
   }
-  return { diffs: diffs.length, wrong: wrong };
+}
+
+/** 一次性：舊版題庫的正確答案沒把標頭材質補進品項，重建一次（不會重複加規則、檢討、準確度） */
+function rebuildBankOnce_(t0) {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('LEARN_BANK_VER') === '2') return [];
+  var bank = learnSheet_('複測題庫'), out = [];
+  if (bank.getLastRow() > 1) bank.deleteRows(2, bank.getLastRow() - 1);
+  var upto = Number(props.getProperty('LEARN_EDIT_ROW') || 1);
+  if (upto > 1) {
+    var rules = learnedRules_();
+    editCases_(1, upto, Date.now()).cases.forEach(function (c) {
+      if (Date.now() - t0 > LEARN_TIME_LIMIT_MS) return;
+      try {
+        c.blob = DriveApp.getFileById(c.pid).getBlob();
+        if (!c.blob.getContentType()) c.blob.setContentType('image/jpeg');
+        saveLesson_(c, analyzeCase_(c, rules), rules, true);
+        out.push('複測題庫重建：' + c.site);
+      } catch (err) { out.push('複測題庫重建失敗：' + err); }
+    });
+  }
+  props.setProperty('LEARN_BANK_VER', '2');
+  return out;
 }
 
 /** 收集還沒檢討過的案例（LINE 修改紀錄＋電腦版修正），回傳 [{key, pid, photo, orig, fixed, source, site, count, model}] */
 function collectCases_() {
-  var props = PropertiesService.getScriptProperties(), cases = [];
   // 1) LINE 修改紀錄：同一張照片的修改合在一起；最後一次修改超過 30 分鐘才檢討（等人改完）
-  var log = getEditLogSheet_(getSheet_().getParent());
-  var done = Number(props.getProperty('LEARN_EDIT_ROW') || 1), last = log.getLastRow();
-  if (last > done) {
-    var rows = log.getRange(done + 1, 1, last - done, 10).getValues(), groups = {}, order = [], cut = done;
-    var fresh = Date.now() - 30 * 60000;
-    for (var i = 0; i < rows.length; i++) {
-      var r = rows[i], t = r[0] instanceof Date ? r[0].getTime() : new Date(String(r[0]).replace(/\//g, '-').replace(' ', 'T') + ':00+08:00').getTime();
-      if (t > fresh) break;
-      cut = done + 1 + i;
-      var photo = String(r[9]);
-      if (!groups[photo]) { groups[photo] = { source: 'LINE 修改', site: String(r[1]), model: String(r[7]), photo: photo, lines: [], first: cut }; order.push(photo); }
-      var act = String(r[3]);
-      groups[photo].lines.push(act.indexOf('新增') === 0 ? '漏抓、補上：' + r[6] : act.indexOf('刪除') === 0 ? '多抓、刪掉：' + r[5] : '第 ' + r[4] + ' 項 原本「' + r[5] + '」改成「' + r[6] + '」');
-    }
-    order.forEach(function (ph, k) {
-      var g = groups[ph], nxt = order[k + 1];
-      // 檢討完這張，游標移到下一張照片第一筆修改的前一列（全部做完就移到最後）
-      var cur = nxt ? groups[nxt].first - 1 : cut;
-      cases.push({ key: 'edit:' + cur, cursor: { LEARN_EDIT_ROW: cur }, pid: photoId_(ph), photo: ph, source: g.source, site: g.site, model: g.model,
-        orig: '（只列出被改的項目）', fixed: g.lines.join('\n'), count: countPhotoRows_(ph) });
-    });
-    if (!order.length && cut > done) props.setProperty('LEARN_EDIT_ROW', String(cut));
-  }
+  var props = PropertiesService.getScriptProperties();
+  var done = Number(props.getProperty('LEARN_EDIT_ROW') || 1);
+  var ec = editCases_(done, 0, Date.now() - 30 * 60000);
+  if (!ec.cases.length && ec.cut > done) props.setProperty('LEARN_EDIT_ROW', String(ec.cut));
   // 2) 電腦版修正
-  var key = JIAOLIAO_KEY_FIXED || props.getProperty('JIAOLIAO_KEY');
-  if (key) {
-    try {
-      var url = props.getProperty('JIAOLIAO_URL') || JIAOLIAO_DEFAULT_URL;
-      var since = Number(props.getProperty('LEARN_FIX_AT') || 0);
-      var res = JSON.parse(UrlFetchApp.fetch(url, { method: 'post', contentType: 'text/plain;charset=utf-8', muteHttpExceptions: true, followRedirects: true,
-        payload: JSON.stringify({ action: 'lineFixes', key: key, since: since }) }).getContentText());
-      if (res.ok) (res.fixes || []).forEach(function (f) {
-        var fixed = f.final.map(function (l) { return l.item + ' ' + (l.qty === '' || l.qty == null ? '' : l.qty) + (l.unit || '') + (l.catalog ? '（已換成型錄品名）' : ''); }).join('\n');
-        cases.push({ key: 'fix:' + f.at, cursor: { LEARN_FIX_AT: f.at }, pid: f.pid, photo: f.photo || ('https://drive.google.com/file/d/' + f.pid + '/view'),
-          source: '電腦版修正（' + (f.by || '管理員') + '）', site: f.site, orig: f.orig, fixed: fixed, count: f.final.length,
-          same: normText_(f.orig.replace(/^\d+\.\s*/gm, '')) === normText_(f.final.map(function (l) { return l.item + ' ' + l.qty + l.unit; }).join('\n')) });
-      });
-      else console.error('拿電腦版修正失敗：' + res.error);
-    } catch (err) { console.error('拿電腦版修正失敗：' + err); }
+  return ec.cases.concat(fixCases_());
+}
+
+/** 「修改紀錄」第 done+1 列到 upto 列（0＝到最後）；同一張照片的修改合成一個案例；fresh 之後的修改先不算 */
+function editCases_(done, upto, fresh) {
+  var cases = [], log = getEditLogSheet_(getSheet_().getParent());
+  var last = upto || log.getLastRow(), cut = done;
+  if (last <= done) return { cases: cases, cut: cut };
+  var rows = log.getRange(done + 1, 1, last - done, 10).getValues(), groups = {}, order = [];
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i], t = r[0] instanceof Date ? r[0].getTime() : new Date(String(r[0]).replace(/\//g, '-').replace(' ', 'T') + ':00+08:00').getTime();
+    if (t > fresh) break;
+    cut = done + 1 + i;
+    var photo = String(r[9]);
+    if (!groups[photo]) { groups[photo] = { source: 'LINE 修改', site: String(r[1]), model: String(r[7]), photo: photo, lines: [], first: cut }; order.push(photo); }
+    var act = String(r[3]);
+    groups[photo].lines.push(act.indexOf('新增') === 0 ? '漏抓、補上：' + r[6] : act.indexOf('刪除') === 0 ? '多抓、刪掉：' + r[5] : '第 ' + r[4] + ' 項 原本「' + r[5] + '」改成「' + r[6] + '」');
   }
+  order.forEach(function (ph, k) {
+    var g = groups[ph], nxt = order[k + 1];
+    // 檢討完這張，游標移到下一張照片第一筆修改的前一列（全部做完就移到最後）
+    var cur = nxt ? groups[nxt].first - 1 : cut;
+    cases.push({ key: 'edit:' + cur, cursor: { LEARN_EDIT_ROW: cur }, pid: photoId_(ph), photo: ph, source: g.source, site: g.site, model: g.model,
+      orig: '（只列出被改的項目）', fixed: g.lines.join('\n'), count: countPhotoRows_(ph) });
+  });
+  return { cases: cases, cut: cut };
+}
+
+/** 管理員在電腦版修正過的 LINE 單 */
+function fixCases_() {
+  var props = PropertiesService.getScriptProperties(), cases = [];
+  var key = JIAOLIAO_KEY_FIXED || props.getProperty('JIAOLIAO_KEY');
+  if (!key) return cases;
+  try {
+    var url = props.getProperty('JIAOLIAO_URL') || JIAOLIAO_DEFAULT_URL;
+    var since = Number(props.getProperty('LEARN_FIX_AT') || 0);
+    var res = JSON.parse(UrlFetchApp.fetch(url, { method: 'post', contentType: 'text/plain;charset=utf-8', muteHttpExceptions: true, followRedirects: true,
+      payload: JSON.stringify({ action: 'lineFixes', key: key, since: since }) }).getContentText());
+    if (!res.ok) { console.error('拿電腦版修正失敗：' + res.error); return cases; }
+    (res.fixes || []).forEach(function (f) {
+      var fixed = f.final.map(function (l) { return l.item + ' ' + (l.qty === '' || l.qty == null ? '' : l.qty) + (l.unit || '') + (l.catalog ? '（已換成型錄品名）' : ''); }).join('\n');
+      cases.push({ key: 'fix:' + f.at, cursor: { LEARN_FIX_AT: f.at }, pid: f.pid, photo: f.photo || ('https://drive.google.com/file/d/' + f.pid + '/view'),
+        source: '電腦版修正（' + (f.by || '管理員') + '）', site: f.site, orig: f.orig, fixed: fixed, count: f.final.length,
+        same: normText_(f.orig.replace(/^\d+\.\s*/gm, '')) === normText_(f.final.map(function (l) { return l.item + ' ' + l.qty + l.unit; }).join('\n')) });
+    });
+  } catch (err) { console.error('拿電腦版修正失敗：' + err); }
   return cases;
 }
 function countPhotoRows_(photo) {
@@ -1712,6 +1767,7 @@ function learnRun_(force) {
   cache.put('learn_running', '1', 400);
   var t0 = Date.now(), props = PropertiesService.getScriptProperties(), log = [];
   try {
+    log = log.concat(rebuildBankOnce_(t0));
     var cases = collectCases_(), rules = learnedRules_(), n = 0;
     for (var i = 0; i < cases.length; i++) {
       var c = cases[i];
