@@ -1433,7 +1433,7 @@ var LEARN_HEAD = {
   '辨識規則': ['規則（加進給 AI 的說明）', '類型', '次數', '啟用', '最近一次', '例子（原本 → 正確）', '照片'],
   '辨識檢討': ['檢討時間', '來源', '工地', '原本辨識', '正確', '錯誤類型', '原因', '學到的規則', '辨識模型', '照片'],
   '準確度': ['時間', '種類', '來源', '工地', '品項數', '辨識錯的項數', '正確率', '當時規則數', '照片'],
-  '複測題庫': ['照片ID', '正確內容（照片上實際寫的，每行一項）', '加入時間', '最近複測', '最近正確率', '工地']
+  '複測題庫': ['照片ID', '正確內容（照片上實際寫的，每行一項）', '加入時間', '最近複測', '最近正確率', '工地', '最近複測辨識結果（每行一項）', '比對明細（✗＝算錯的）']
 };
 var LEARN_MAX_RULES = 40;              // 給 AI 的規則最多幾條（次數多的優先）
 var LEARN_CASES_PER_RUN = 4;           // 每次最多檢討幾張單（省 Gemini 免費額度）
@@ -1444,7 +1444,11 @@ var NOT_RECOG_TYPES = ['改成型錄名稱', '叫料內容調整'];  // 不算�
 function learnSheet_(name) {
   var ss = getSheet_().getParent();
   var sh = ss.getSheetByName(name);
-  if (sh) return sh;
+  if (sh) {
+    var want = LEARN_HEAD[name], have = sh.getLastColumn();
+    if (have < want.length) sh.getRange(1, have + 1, 1, want.length - have).setValues([want.slice(have)]).setFontWeight('bold').setBackground('#cfe2f3');
+    return sh;
+  }
   sh = ss.insertSheet(name);
   var head = LEARN_HEAD[name];
   sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#cfe2f3');
@@ -1574,20 +1578,47 @@ function similar_(a, b) {
   return 2 * hit / (a.length - 1 + b.length - 1);
 }
 /** 比較辨識結果和正確答案：回傳 { total, wrong }（品名＋數量都對才算對） */
+/** 從品名拆出「數字」（尺寸、壓力等級，例如 6、3/8、1-1/2、10k）和「其他字」，用來比對時不管順序 */
+function itemParts_(s) {
+  var t = normText_(s), nums = [];
+  t = t.replace(/\d+(?:[.\-\/]\d+)*(?:k)?/g, function (m) { nums.push(m); return ' '; });
+  var chars = {};
+  t.replace(/[x°\-\/.,、，：:＋+#~～]/g, '').split('').forEach(function (ch) { if (ch.trim()) chars[ch] = 1; });
+  return { nums: nums.sort().join('|'), chars: Object.keys(chars) };
+}
+/** 兩個品項算不算同一個：數字（尺寸）要完全一樣（不管順序）；其他字有七成重疊就算（多了「彎頭」、材質放前面或後面都不算錯） */
+function sameItem_(a, b) {
+  var pa = itemParts_(a), pb = itemParts_(b);
+  if (pa.nums !== pb.nums) return 0;
+  if (!pa.chars.length || !pb.chars.length) return pa.chars.length === pb.chars.length ? 1 : 0.5;
+  var hit = pa.chars.filter(function (ch) { return pb.chars.indexOf(ch) >= 0; }).length;
+  return hit / Math.min(pa.chars.length, pb.chars.length);
+}
+/** 比較辨識結果和正確答案（不管品項順序）：回傳 { total, wrong, detail:[文字] } */
 function compareItems_(rec, truth) {
-  // 品名很像（85% 以上）且數量一樣就算對；寫法小差異（雙／双、空格、引號）不算錯
-  var used = {}, ok = 0, num = function (q) { var m = String(q == null ? '' : q).match(/\d+(\.\d+)?/); return m ? Number(m[0]) : ''; };
+  var used = {}, ok = 0, detail = [];
+  var num = function (q) { var m = String(q == null ? '' : q).match(/\d+(\.\d+)?/); return m ? Number(m[0]) : ''; };
+  var show = function (it) { return it.item + ' ' + (it.qty === '' || it.qty == null ? '' : it.qty) + (it.unit || ''); };
   truth.forEach(function (t) {
-    var best = -1, bestSim = 0.85;
+    var best = -1, bestSim = 0;
     for (var i = 0; i < rec.length; i++) {
-      if (used[i] || num(rec[i].qty) !== num(t.qty)) continue;
-      var sim = similar_(rec[i].item, t.item);
-      if (sim >= bestSim) { bestSim = sim; best = i; }
+      if (used[i]) continue;
+      var sim = sameItem_(rec[i].item, t.item);
+      if (sim > bestSim) { bestSim = sim; best = i; }
     }
-    if (best >= 0) { used[best] = 1; ok++; }
+    if (best >= 0 && bestSim >= 0.7 && num(rec[best].qty) === num(t.qty)) {
+      used[best] = 1; ok++;
+      detail.push('✓ ' + show(t) + (normText_(rec[best].item) !== normText_(t.item) ? '（辨識：' + show(rec[best]) + '）' : ''));
+    } else if (best >= 0 && bestSim >= 0.7) {
+      used[best] = 1;
+      detail.push('✗ 數量不同：' + show(t) + '（辨識：' + show(rec[best]) + '）');
+    } else {
+      detail.push('✗ 沒讀到或讀錯：' + show(t) + (best >= 0 && bestSim >= 0.4 ? '（最像的是：' + show(rec[best]) + '）' : ''));
+    }
   });
+  rec.forEach(function (it, i) { if (!used[i]) detail.push('✗ 多出來：' + show(it)); });
   var total = Math.max(truth.length, rec.length);
-  return { total: total, wrong: total - ok };
+  return { total: total, wrong: total - ok, detail: detail };
 }
 
 /** 把一筆檢討結果寫進「辨識檢討」「辨識規則」「準確度」「複測題庫」 */
@@ -1740,22 +1771,37 @@ function selfTest_(limit, t0) {
     .sort(function (a, b) { return a.lastAt - b.lastAt; });   // 最久沒測的先測
   var key = (PropertiesService.getScriptProperties().getProperty('GEMINI_KEY') || '').trim();
   var ruleCount = learnedRules_().filter(function (r) { return r.on; }).length;
+  var show = function (it) { return it.item + '｜' + (it.qty === '' || it.qty == null ? '' : it.qty) + '｜' + (it.unit || ''); };
   for (var i = 0; i < rows.length && out.length < limit && Date.now() - t0 < LEARN_TIME_LIMIT_MS; i++) {
-    var r = rows[i];
+    var r = rows[i], now = new Date(), photo = 'https://drive.google.com/file/d/' + r.pid + '/view';
+    var acc = learnSheet_('準確度'), stamp = Utilities.formatDate(now, CONFIG.TIMEZONE, 'yyyy/MM/dd HH:mm');
+    var rec;
     try {
       var blob = DriveApp.getFileById(r.pid).getBlob();
       if (!blob.getContentType()) blob.setContentType('image/jpeg');
-      var rec = geminiOrder_(blob, key);
-      var truth = r.truth.split('\n').map(function (l) { var p = l.split('｜'); return { item: p[0], qty: p[1] || '', unit: p[2] || '' }; });
-      var cmp = compareItems_(rec, truth), rate = Math.max(0, 1 - cmp.wrong / Math.max(cmp.total, 1));
-      var now = new Date();
-      bank.getRange(r.row, 4, 1, 2).setValues([[now, rate]]);
-      bank.getRange(r.row, 5).setNumberFormat('0%');
-      var acc = learnSheet_('準確度');
-      acc.appendRow([Utilities.formatDate(now, CONFIG.TIMEZONE, 'yyyy/MM/dd HH:mm'), '複測', LAST_GEMINI_MODEL, r.site, cmp.total, cmp.wrong, rate, ruleCount, 'https://drive.google.com/file/d/' + r.pid + '/view']);
-      acc.getRange(acc.getLastRow(), 7).setNumberFormat('0%');
-      out.push(r.site + ' 複測正確率 ' + Math.round(rate * 100) + '%（' + cmp.total + ' 項錯 ' + cmp.wrong + ' 項）');
-    } catch (err) { out.push('複測失敗：' + err); break; }
+      rec = geminiOrder_(blob, key);
+    } catch (err) {
+      // Gemini 沒回應：記成辨識失敗，不算正確率，也不再試別張（多半是額度或忙線）
+      bank.getRange(r.row, 4, 1, 5).setValues([[now, '辨識失敗', r.site, '（辨識失敗：' + String(err.message || err).slice(0, 200) + '）', '']]);
+      acc.appendRow([stamp, '複測（辨識失敗）', '', r.site, '', '', '', ruleCount, photo]);
+      out.push(r.site + ' 複測：辨識失敗（' + String(err.message || err).slice(0, 120) + '）');
+      break;
+    }
+    console.log('複測 ' + r.site + '（' + LAST_GEMINI_MODEL + '）辨識出 ' + rec.length + ' 項：\n' + rec.map(show).join('\n'));
+    if (!rec.length) {
+      bank.getRange(r.row, 4, 1, 5).setValues([[now, '辨識失敗', r.site, '（辨識結果是空的）', '']]);
+      acc.appendRow([stamp, '複測（辨識失敗）', LAST_GEMINI_MODEL, r.site, '', '', '', ruleCount, photo]);
+      out.push(r.site + ' 複測：辨識結果是空的，記成辨識失敗（不算正確率）');
+      continue;
+    }
+    var truth = r.truth.split('\n').filter(function (l) { return l.trim(); }).map(function (l) { var p = l.split('｜'); return { item: p[0].trim(), qty: (p[1] || '').trim(), unit: (p[2] || '').trim() }; });
+    var cmp = compareItems_(rec, truth), rate = Math.max(0, 1 - cmp.wrong / Math.max(cmp.total, 1));
+    bank.getRange(r.row, 4, 1, 5).setValues([[now, rate, r.site, rec.map(show).join('\n'), cmp.detail.join('\n')]]);
+    bank.getRange(r.row, 5).setNumberFormat('0%');
+    acc.appendRow([stamp, '複測', LAST_GEMINI_MODEL, r.site, cmp.total, cmp.wrong, rate, ruleCount, photo]);
+    acc.getRange(acc.getLastRow(), 7).setNumberFormat('0%');
+    console.log('比對明細：\n' + cmp.detail.join('\n'));
+    out.push(r.site + ' 複測正確率 ' + Math.round(rate * 100) + '%（' + cmp.total + ' 項錯 ' + cmp.wrong + ' 項）');
   }
   return out;
 }
