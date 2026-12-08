@@ -989,7 +989,7 @@ function parseSlip(text){
   // 兩個品項被讀成同一行時，常用打勾符號「√」隔開，拆成兩項
   // 數量：單獨一行的數字，或表頭行尾巴的「10個」；有寫單位的比較可靠（序號 4、10、11 這種沒單位的常是雜訊）
   var uend=new RegExp("(\\d{1,4}(?:\\.\\d+)?)\\s*"+SLIP_U+"\\s*$","i");
-  for(var r=st;r<L.length;r++){if(STOP.test(L[r])){if(names.length)break;continue}L[r].split(/\s*[√✓✔]\s*/).filter(Boolean).forEach(function(ln){var q=ln.match(qre);if(q){if(names.length)qtys.push({v:+q[1],u:!/^\d+(\.\d+)?$/.test(ln)});return}
+  for(var r=st;r<L.length;r++){if(STOP.test(L[r])){if(names.length)break;continue}L[r].split(/\s*[√✓✔]\s*/).filter(Boolean).forEach(function(ln){var q=ln.replace(/\s*[vV]+$/,"").match(qre);if(q){if(names.length)qtys.push({v:+q[1],u:!/^\d+(\.\d+)?$/.test(ln)});return}
     if(names.length&&HDR.test(ln)){var hq=ln.match(uend);if(hq){qtys.push({v:+hq[1],u:true});return}}
     if(/[\u4e00-\u9fff]/.test(ln)&&/\d/.test(ln)&&ln.length>=4&&!HDR.test(ln)&&(ln.match(/[\u4e00-\u9fff]/g)||[]).length>=2){var im=ln.match(inl);names.push(im?{name:im[1],qty:+im[2]}:{name:ln,qty:null})}})}
   var pend=names.filter(function(n){return n.qty==null}),qu=qtys.filter(function(q){return q.u}),use=qtys.length===pend.length?qtys:qu.length===pend.length?qu:pend.length===1&&qu.length?qu:null;
@@ -998,7 +998,7 @@ function parseSlip(text){
 function matchSlip(x,s){var ls=lines(x),P=[];
   s.items.forEach(function(it,a){var A=numToks(it.name),ca=slipCjk(it.name);ls.forEach(function(l,b){var B=numToks(lineLabel(l)+" "+(l.size||"")+" "+(l.spec||""));
     var inter=B.filter(function(v){return A.indexOf(v)>=0}).length,num=B.length?inter/B.length:0,txt=slipDice(ca,slipCjk(lineLabel(l)));
-    P.push({a:a,b:b,s:.5*txt+.5*num+(it.qty!==""&&+it.qty===(+l.qty||0)?.25:0)})})});
+    if(txt>0||!ca||!slipCjk(lineLabel(l)))P.push({a:a,b:b,s:.5*txt+.5*num+(it.qty!==""&&+it.qty===(+l.qty||0)?.25:0)})})});
   P.sort(function(p,q){return q.s-p.s});var ua={},ub={};P.forEach(function(p){if(p.s<.4||ua[p.a]||ub[p.b])return;ua[p.a]=ub[p.b]=1;s.items[p.a].lk=lkey(ls[p.b],p.b)});return s}
 function slipRecv(x,d){var m={};(d.slips||[]).forEach(function(s){(s.items||[]).forEach(function(it){if(it.lk&&it.qty!==""&&it.qty!=null&&isFinite(+it.qty))m[it.lk]=(m[it.lk]||0)+(+it.qty)})});return m}
 function normT(s){return String(s||"").replace(/[！-～]/g,function(c){return String.fromCharCode(c.charCodeAt(0)-0xFEE0)}).replace(/[″”〃]/g,'"').replace(/[′’]/g,"'").replace(/\s+/g,"").toLowerCase()}
@@ -1014,13 +1014,12 @@ function ocrMatch(x,text){
     var seg=[],ok=ocrScore(K,tl[st]),hasN=K.nt.length&&ok>=4;
     for(var j=st;j<tl.length&&j<st+6;j++){if(j>st&&starts.indexOf(j)>=0)break;if(j>st&&ls.some(function(o,k){return k!==i&&ocrScore(KS[k],tl[j])>=3}))break;seg.push(tl[j]);
       if(j>st&&!hasN&&K.nt.length){var T=numToks(tl[j]);if(K.nt.every(function(v){return T.indexOf(v)>=0})){ok+=2;hasN=1}}}
-    if(ok<3)return;
-    var rest=seg.join(" ");if(K.nm)rest=rest.split(K.nm).join(" ");
-    var w=+l.qty||0,esc2=function(v){return v.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")};
-    var m=u&&rest.match(new RegExp("(\\d+(?:\\.\\d+)?)"+esc2(u)))||rest.match(new RegExp("(\\d+(?:\\.\\d+)?)"+SLIP_U,"i"));
-    if(m){out[lkey(l,i)]=+m[1];return}
-    var nums=(rest.match(/\d+(\.\d+)?/g)||[]).map(Number).filter(function(v){return K.nt.indexOf(String(v))<0});if(!nums.length)return;
-    out[lkey(l,i)]=nums.indexOf(w)>=0?w:nums[nums.length-1]});
+    if(ok<3||(K.nt.length&&!hasN))return; // 品名有數字（尺寸）就一定要對到，避免「6×4 馬鞍」被填成「12×5 馬鞍」的數量
+    // 數量只取「單獨一行的數字」（可帶單位或打勾 V），或品名那行尾巴的「數字＋單位」；規格裡的數字（例如馬鞍 12"）不會被當成數量
+    var esc2=function(v){return v.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")},CU="(?:"+(u?esc2(u)+"|":"")+"支|個|只|組|箱|包|片|套|件|顆|捲|條|pcs)";
+    var qline=new RegExp("^(\\d{1,4}(?:\\.\\d+)?)"+CU+"?[v√✓✔]*$","i"),qend=new RegExp("(\\d{1,4}(?:\\.\\d+)?)"+CU+"[v√✓✔]*$","i"),q=null;
+    for(var a=0;a<seg.length&&!q;a++){var ln=seg[a];if(a>0){var mm=ln.match(qline);if(mm)q=+mm[1]}if(!q){var me=ln.replace(K.nm,"").match(qend);if(me)q=+me[1]}}
+    if(q!=null)out[lkey(l,i)]=q});
   return out;
 }
 // 讀到的到貨數量先自動填進「到貨」欄（黃色框），使用者自己改過的數字不會被蓋掉。quiet：打開舊單時自動填，沒對到就不顯示提示。
