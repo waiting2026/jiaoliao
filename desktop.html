@@ -937,8 +937,8 @@ function shipDetail(x){
   var o=O(x),r=shipOf(x)||{photos:[],recv:{}};
   var d=S.shipD&&S.shipD.id===x.id?S.shipD:(S.shipD={id:x.id,recv:JSON.parse(JSON.stringify(r.recv||{})),note:r.note||"",sug:{},dirty:false});
   if(!d.loaded&&r.photos&&r.photos.length){d.loaded=1;api({action:"shipGet",id:x.id}).then(function(j){if(!j.ok||!j.ship||S.shipD!==d)return;d.text=d.text||j.ship.text||"";d.slips=d.slips||j.ship.slips||[];
-      if(!d.slips.length&&d.text){var s0=parseSlip(d.text);if(s0.items.length){s0.fileId=r.photos[r.photos.length-1];matchSlip(x,s0);d.slips=[s0];d.slipNew=1}}if(S.page==="ship")shipRefresh()})}
-  else if(!d.loaded){d.loaded=1;d.slips=d.slips||r.slips||[]}
+      if(!d.slips.length&&d.text){var s0=parseSlip(d.text);if(s0.items.length){s0.fileId=r.photos[r.photos.length-1];matchSlip(x,s0);d.slips=[s0];d.slipNew=1}}if(d.text||d.slips.length)applyOcr(x,d,d.text,true);if(S.page==="ship")shipRefresh()})}
+  else if(!d.loaded){d.loaded=1;d.slips=d.slips||r.slips||[];if(d.slips.length)applyOcr(x,d,"",true)}
   var c=shipCalc(x,d.recv);
   var lab={ok:'<span class="st s-ok">到齊</span>',short:'<span class="st s-bad">少送</span>',none:'<span class="st s-bad">沒到</span>',over:'<span class="st s-warn">多送</span>',"":'<span class="st s-none">未填</span>'};
   var rows=lines(x).map(function(l,i){var k=lkey(l,i),v=d.recv[k];v=v===undefined?"":v;var diff=v===""?"":(+v-(+l.qty||0));
@@ -1011,8 +1011,11 @@ function ocrMatch(x,text){
     out[lkey(l,i)]=nums.indexOf(w)>=0?w:nums[nums.length-1]});
   return out;
 }
-function applyOcr(x,d,text){var m=ocrMatch(x,text||""),sm=slipRecv(x,d),n=0;Object.keys(sm).forEach(function(k){m[k]=sm[k]});Object.keys(m).forEach(function(k){if(d.recv[k]===undefined||d.recv[k]===""||d.sug[k]){d.recv[k]=m[k];d.sug[k]=1;n++}});d.dirty=d.dirty||n>0;
-  if(!n){d.msg='照片上的字沒有對到品項，請在下面「出貨單明細」選對應的叫料品項，或手動填數量。';return}
+// 讀到的到貨數量先自動填進「到貨」欄（黃色框），使用者自己改過的數字不會被蓋掉。quiet：打開舊單時自動填，沒對到就不顯示提示。
+function applyOcr(x,d,text,quiet){var m=ocrMatch(x,text||""),sm=slipRecv(x,d),n=0,chg=0;Object.keys(sm).forEach(function(k){m[k]=sm[k]});
+  Object.keys(d.sug).forEach(function(k){if(!(k in m)){d.recv[k]="";delete d.sug[k];chg++}});
+  Object.keys(m).forEach(function(k){if(d.recv[k]===undefined||d.recv[k]===""||d.sug[k]){if(d.recv[k]!==m[k])chg++;d.recv[k]=m[k];d.sug[k]=1;n++}});d.dirty=d.dirty||chg>0;
+  if(!n){if(!quiet)d.msg='照片上的字沒有對到品項，請在下面「出貨單明細」選對應的叫料品項，或手動填數量。';return}
   var c=shipCalc(x,d.recv),ls=lines(x),bad=[],miss=[];
   ls.forEach(function(l,i){var s=c.line[lkey(l,i)];if(s==="short"||s==="none")bad.push(lineLabel(l)+" "+(l.size||"")+"（叫 "+(+l.qty||0)+"，到 "+d.recv[lkey(l,i)]+"）");else if(s==="over")bad.push(lineLabel(l)+" "+(l.size||"")+"（多送）");else if(!s)miss.push(lineLabel(l)+" "+(l.size||""))});
   var head=c.status==="已到齊"?'<b style="color:#1e7d32">判讀結果：全部到齊 ✓</b>':c.status==="有短少"?'<b style="color:#c0392b">判讀結果：有短少</b>':c.status==="有多送"?'<b style="color:#b26a00">判讀結果：有多送</b>':'<b>判讀結果：部分品項已對到</b>';
@@ -1046,7 +1049,8 @@ function shipInput(e){if(S.page!=="ship"||!S.shipD)return false;var t=e.target;
 function shipChange(e){if(S.page!=="ship")return false;var t=e.target;
   if(t.id==="shSite"){S.shipF.site=t.value;render();return true}
   if(t.dataset.recv!==undefined){shipRefresh();return true}
-  if(t.dataset.sli&&/\|lk$/.test(t.dataset.sli)){var c2=t.dataset.sli.split("|");S.shipD.slips[+c2[0]].items[+c2[1]].lk=t.value;S.shipD.dirty=true;t.closest("tr").classList.toggle("nolk",!t.value);return true}
+  if(t.dataset.sli&&/\|lk$/.test(t.dataset.sli)){var c2=t.dataset.sli.split("|");S.shipD.slips[+c2[0]].items[+c2[1]].lk=t.value;S.shipD.dirty=true;shipAuto();return true}
+  if(t.dataset.sli&&/\|qty$/.test(t.dataset.sli)){shipAuto();return true}
   if(t.id==="shFile"){shipUpload([].slice.call(t.files||[]));return true}
   return false}
 function shipUpload(files){var x=S.orders.filter(function(o){return o.id===S.shipSel})[0],d=S.shipD;files=(files||[]).filter(function(f){return /^image\//.test(f.type)});
@@ -1055,6 +1059,8 @@ function shipUpload(files){var x=S.orders.filter(function(o){return o.id===S.shi
     files.reduce(function(p,f){return p.then(function(){return resizeImg(f)}).then(function(url){return api({action:"shipPhoto",id:x.id,no:o.no,site:o.site,mime:"image/jpeg",data:url.split(",")[1]}).then(function(j){if(!j.ok)throw new Error(j.error);S.img=S.img||{};S.img[j.fileId]=url;S.ships[x.id]=j.ship;if(j.text){d.text=(d.text?d.text+"\n":"")+j.text;var sl=parseSlip(j.text);sl.fileId=j.fileId;matchSlip(x,sl);d.slips=(d.slips||[]).concat([sl]);d.dirty=true}})})},Promise.resolve())
     .then(function(){if(d.text)applyOcr(x,d,d.text);else d.msg="照片已上傳，但沒有讀到文字（可能太模糊或是手寫），請手動填數量。";shipRefresh()})
     .catch(function(err){d.msg="上傳失敗："+esc(err.message||err);shipRefresh()})}
+// 改了出貨單明細（數量或對應品項）就馬上重算到貨欄，不用再按「用明細重新計算」
+function shipAuto(){var x=S.orders.filter(function(o){return o.id===S.shipSel})[0],d=S.shipD;if(!x||!d)return;applyOcr(x,d,d.text||"");shipRefresh()}
 function shipDrop(e){if(S.page!=="ship")return;e.preventDefault();var z=e.target.closest&&e.target.closest("#shDrop");
   if(e.type==="dragover"){if(z)z.classList.add("over");return}if(e.type==="dragleave"){if(z)z.classList.remove("over");return}
   if(e.type==="drop"){if(z)z.classList.remove("over");else if(!S.shipSel){toast("請先從左邊選一張叫料單");return}shipUpload([].slice.call(e.dataTransfer.files||[]))}}
