@@ -973,7 +973,7 @@ var FRAC={"½":"1/2","¼":"1/4","¾":"3/4","⅛":"1/8","⅜":"3/8","⅝":"5/8","
 function slipNorm(s){return String(s||"").replace(/(\d)?\s*([½¼¾⅛⅜⅝⅞])/g,function(m,d,f){return (d?d+"-":"")+FRAC[f]}).replace(/[！-～]/g,function(c){return String.fromCharCode(c.charCodeAt(0)-0xFEE0)}).replace(/[″”〃]/g,'"').replace(/[×*]/g,"x").toLowerCase()}
 function numToks(s){s=slipNorm(s).replace(/(\d+(?:\.\d+)?)\s*分/g,function(m,n){return String(+(n/8).toFixed(3))+'"'});var out={},re=/(\d+)\s*-\s*(\d+)\/(\d+)|(\d+)\/(\d+)|(\d+(?:\.\d+)?)/g,m;
   while((m=re.exec(s))){var v=m[1]?(+m[1]+m[2]/m[3]):m[4]?(m[4]/m[5]):+m[6];out[String(+v.toFixed(3))]=1}return Object.keys(out)}
-function slipCjk(s){return slipNorm(s).replace(/電鍍鋅|熱浸鋅/g,"鍍鋅").replace(/白鐵|不鏽鋼/g,"不銹鋼").replace(/膨脹螺絲|膨脹螺栓/g,"壁虎").replace(/ㄇ型槽鐵|c型槽鐵/g,"槽鐵").replace(/[^\u4e00-\u9fff]/g,"")}
+function slipCjk(s){return slipNorm(s).replace(/電鍍鋅|熱浸鋅/g,"鍍鋅").replace(/白鐵|不鏽鋼/g,"不銹鋼").replace(/膨脹螺絲|膨脹螺栓/g,"壁虎").replace(/ㄇ型槽鐵|c型槽鐵/g,"槽鐵").replace(/南亞|大洋|紅泥|橘色|灰色|接頭|\(?厚的\)?/g,"").replace(/[^\u4e00-\u9fff]/g,"")}
 function slipDice(a,b){if(!a||!b)return 0;if(a===b)return 1;var A={},n=0,ta=0,tb=0,i,g;for(i=0;i<a.length-1;i++){g=a.substr(i,2);A[g]=(A[g]||0)+1;ta++}for(i=0;i<b.length-1;i++){g=b.substr(i,2);tb++;if(A[g]){A[g]--;n++}}return ta+tb?2*n/(ta+tb):0}
 var SLIP_U="(?:支|個|只|組|箱|m|米|包|片|套|件|顆|捲|條|pcs|kg|公斤)";
 function parseSlip(text){
@@ -984,12 +984,16 @@ function parseSlip(text){
   if(dm)s.date=dm[1]+"-"+("0"+dm[2]).slice(-2)+"-"+("0"+dm[3]).slice(-2);else if(rm)s.date=(+rm[1]+1911)+"-"+("0"+rm[2]).slice(-2)+"-"+("0"+rm[3]).slice(-2);
   // 表頭「項次／品名」：從先出現的那一行之後開始找品項（有的出貨單辨識後「品名規格」會跑到品項下面）
   var st=0;for(var k=0;k<L.length;k++)if(/項次|品名/.test(L[k])){st=k+1;break}
-  var STOP=/簽收|合計|總計|小計|注意事項|貨物之|退貨|倉管|揀貨|貨款/,HDR=/公司|tel|電話|地址|客戶|交貨|日期|單號|項次|品名|數量|單位|預計|總重|聯絡|配送|卸貨|備註|傳真|fax|統編|頁次|金額|單價/i;
+  var STOP=/簽收|合計|總計|小計|注意事項|貨物之|退貨|倉管|揀貨|貨款/,HDR=/公司|tel|電話|地\s*址|客戶|交貨|日期|單號|項次|品名|數量|單位|預計|總重|聯絡|配送|卸貨|備註|傳真|fax|統編|頁次|金額|單價/i;
   var names=[],qtys=[],qre=new RegExp("^(\\d{1,4}(?:\\.\\d+)?)\\s*"+SLIP_U+"?$","i"),inl=new RegExp("^(.*?\\S)\\s+(\\d{1,4}(?:\\.\\d+)?)\\s*"+SLIP_U+"\\s*$","i");
   // 兩個品項被讀成同一行時，常用打勾符號「√」隔開，拆成兩項
-  for(var r=st;r<L.length;r++){if(STOP.test(L[r]))break;L[r].split(/\s*[√✓✔]\s*/).filter(Boolean).forEach(function(ln){var q=ln.match(qre);if(q){if(names.length)qtys.push(+q[1]);return}
-    if(/[\u4e00-\u9fff]/.test(ln)&&/\d/.test(ln)&&ln.length>=4&&!HDR.test(ln)&&slipCjk(ln).length>=2){var im=ln.match(inl);names.push(im?{name:im[1],qty:+im[2]}:{name:ln,qty:null})}})}
-  var pend=names.filter(function(n){return n.qty==null});if(pend.length&&qtys.length===pend.length)pend.forEach(function(n,i){n.qty=qtys[i]});
+  // 數量：單獨一行的數字，或表頭行尾巴的「10個」；有寫單位的比較可靠（序號 4、10、11 這種沒單位的常是雜訊）
+  var uend=new RegExp("(\\d{1,4}(?:\\.\\d+)?)\\s*"+SLIP_U+"\\s*$","i");
+  for(var r=st;r<L.length;r++){if(STOP.test(L[r])){if(names.length)break;continue}L[r].split(/\s*[√✓✔]\s*/).filter(Boolean).forEach(function(ln){var q=ln.match(qre);if(q){if(names.length)qtys.push({v:+q[1],u:!/^\d+(\.\d+)?$/.test(ln)});return}
+    if(names.length&&HDR.test(ln)){var hq=ln.match(uend);if(hq){qtys.push({v:+hq[1],u:true});return}}
+    if(/[\u4e00-\u9fff]/.test(ln)&&/\d/.test(ln)&&ln.length>=4&&!HDR.test(ln)&&(ln.match(/[\u4e00-\u9fff]/g)||[]).length>=2){var im=ln.match(inl);names.push(im?{name:im[1],qty:+im[2]}:{name:ln,qty:null})}})}
+  var pend=names.filter(function(n){return n.qty==null}),qu=qtys.filter(function(q){return q.u}),use=qtys.length===pend.length?qtys:qu.length===pend.length?qu:pend.length===1&&qu.length?qu:null;
+  if(pend.length&&use)pend.forEach(function(n,i){n.qty=use[i].v});
   s.items=names.map(function(n){return {name:n.name,qty:n.qty==null?"":n.qty,lk:""}});return s}
 function matchSlip(x,s){var ls=lines(x),P=[];
   s.items.forEach(function(it,a){var A=numToks(it.name),ca=slipCjk(it.name);ls.forEach(function(l,b){var B=numToks(lineLabel(l)+" "+(l.size||"")+" "+(l.spec||""));
