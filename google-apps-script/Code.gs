@@ -211,6 +211,8 @@ function doPost(e) {
       lock.waitLock(25000);
       return json_(lineOrder_(body));
     }
+    // LINE 助理來拿「管理員在電腦版修正過的 LINE 單」，拿去檢討辨識哪裡錯
+    if (body && body.action === "lineFixes") return json_(lineFixes_(body));
     var who = String((body && body.who) || "").trim();
     var auth = checkUser_(who, (body && body.code) || "");
     if (!auth.ok) return json_({ ok: false, error: auth.error });
@@ -1264,4 +1266,27 @@ function lineOrder_(body) {
 function testLineOrder() {
   var r = lineOrder_({ key: setupLineKey(), from: "測試", text: "工地：測試工地\n交貨日：2026/12/10\n1. 牙條 3分 20 支\n2. PVC 管 1\" 10 支" });
   Logger.log(JSON.stringify(r));
+}
+
+// LINE 助理自我學習用：列出管理員在電腦版按過「儲存修改」的 LINE 單（rev > since），附 LINE 原本的辨識結果和改好的品項
+function lineFixes_(body) {
+  var key = LINE_KEY_FIXED || PropertiesService.getScriptProperties().getProperty("LINE_KEY");
+  if (!key || String(body.key || "") !== key) return { ok: false, error: "LINE_KEY 不正確" };
+  var since = Number(body.since) || 0;
+  var out = rowsToOrders_(book_()).filter(function (x) {
+    var o = x.order || {};
+    return o.src === "line" && x.rev > since && String(x.id).indexOf("ln") === 0;
+  }).sort(function (a, b) { return a.rev - b.rev; }).slice(0, 20).map(function (x) {
+    var o = x.order;
+    return {
+      pid: String(x.id).slice(2), at: x.rev, by: o.adminBy || "", site: o.site || "", photo: o.linePhoto || "",
+      orig: o.lineText || "",
+      final: (o.lines || []).map(function (l) {
+        var nm = [(l.brand ? l.brand + " " : "") + (l.name || ""), l.spec || "", l.size == null ? "" : String(l.size)]
+          .map(function (v) { return String(v).trim(); }).filter(String).join(" ");
+        return { item: nm, qty: l.qty, unit: l.unit || "", catalog: !!(l.ik && l.ik !== "custom") };
+      })
+    };
+  });
+  return { ok: true, fixes: out };
 }
