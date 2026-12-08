@@ -248,7 +248,7 @@ function doPost(e) {
     }
     if (/^ship/.test(String(body.action))) {
       if (!auth.admin) return json_({ ok: false, error: "只有管理員可以做出貨核對" });
-      if (body.action !== "shipList" && body.action !== "shipImg") lock.waitLock(25000);
+      if (body.action !== "shipList" && body.action !== "shipImg" && body.action !== "shipAlias") lock.waitLock(25000);
       return json_(ship_(body, who));
     }
     if (body.action === "saveSites") {
@@ -780,6 +780,44 @@ function slipWrite_(id, no, site, slips, who, now) {
     sh.getRange(r0, 1, rows.length, SLIP_HEAD.length).setNumberFormat("@").setValues(rows);
   }
 }
+// 出貨品名對照：從「出貨明細」整理出「廠商出貨單上的寫法 → 我們叫料單的品名」，之後核對時同樣寫法會直接對到。
+// 每次儲存出貨核對會重新整理；對錯的在「停用」欄打勾，之後就不會再用（重新整理時會保留打勾）。
+var SH_SALIAS = "出貨品名對照";
+var SALIAS_HEAD = ["廠商", "出貨單上的寫法", "對應叫料品名", "對到次數", "最近叫料單號", "最近核對時間", "停用（打勾）"];
+function salKey_(raw, std) { return String(raw || "").replace(/\s+/g, "").toLowerCase() + "\u0001" + String(std || "").replace(/\s+/g, "").toLowerCase(); }
+function shipAliasBuild_() {
+  var ss = book_(), sd = ss.getSheetByName(SH_SLIP), sh = ensureSheet_(ss, SH_SALIAS, SALIAS_HEAD);
+  if (sh.getFrozenRows() < 1) sh.setFrozenRows(1);
+  var n0 = sh.getLastRow() - 1, off = {};
+  if (n0 > 0) sh.getRange(2, 1, n0, SALIAS_HEAD.length).getValues().forEach(function (r) { if (r[6] === true || String(r[6]).toUpperCase() === "TRUE") off[salKey_(r[1], r[2])] = 1; });
+  var g = {}, out = [], n = sd ? sd.getLastRow() - 1 : 0;
+  if (n > 0) sd.getRange(2, 1, n, SLIP_HEAD.length).getValues().forEach(function (r) {
+    var raw = String(r[6] || "").trim(), std = String(r[8] || "").trim();
+    if (!raw || !std) return;
+    var k = salKey_(raw, std), at = r[11] instanceof Date ? Utilities.formatDate(r[11], "Asia/Taipei", "yyyy-MM-dd HH:mm") : String(r[11] || "");
+    var x = g[k];
+    if (!x) { x = g[k] = { v: String(r[3] || ""), raw: raw, std: std, ids: {}, no: "", at: "" }; out.push(x); }
+    x.ids[String(r[0])] = 1;
+    if (at >= x.at) { x.at = at; x.no = String(r[1] || ""); if (r[3]) x.v = String(r[3]); }
+  });
+  out.sort(function (a, b) { return a.v.localeCompare(b.v) || a.std.localeCompare(b.std); });
+  var rows = out.map(function (x) { return [x.v, x.raw, x.std, String(Object.keys(x.ids).length), x.no, x.at, off[salKey_(x.raw, x.std)] ? true : false]; });
+  if (n0 > 0) sh.getRange(2, 1, n0, SALIAS_HEAD.length).clearContent();
+  if (rows.length) {
+    sh.getRange(2, 1, rows.length, 6).setNumberFormat("@").setValues(rows.map(function (r) { return r.slice(0, 6); }));
+    sh.getRange(2, 7, rows.length, 1).setNumberFormat("General").insertCheckboxes().setValues(rows.map(function (r) { return [r[6]]; }));
+  }
+  if (n0 > rows.length) sh.getRange(rows.length + 2, 7, n0 - rows.length, 1).removeCheckboxes();
+  return rows;
+}
+function shipAliasList_() {
+  var sh = book_().getSheetByName(SH_SALIAS), rows;
+  if (!sh || sh.getLastRow() < 2) rows = shipAliasBuild_();
+  else rows = sh.getRange(2, 1, sh.getLastRow() - 1, SALIAS_HEAD.length).getValues();
+  return rows.filter(function (r) { return String(r[1]).trim() && String(r[2]).trim(); }).map(function (r) {
+    return { v: String(r[0]), raw: String(r[1]), std: String(r[2]), n: +r[3] || 1, no: String(r[4]), at: r[5] instanceof Date ? Utilities.formatDate(r[5], "Asia/Taipei", "yyyy-MM-dd HH:mm") : String(r[5]), off: r[6] === true || String(r[6]).toUpperCase() === "TRUE" };
+  });
+}
 var SHIP_ROOT = "叫料小幫手_出貨照片";
 function shipSheet_() {
   var sh = ensureSheet_(book_(), SH_SHIP, SHIP_HEAD);
@@ -840,6 +878,12 @@ function ship_(body, who) {
     shipRows_(sh).forEach(function (r) { if (r[0]) { var x = shipRec_(r); delete x.text; all[x.id] = x; } });
     return { ok: true, ships: all };
   }
+  if (body.action === "shipAlias") return { ok: true, alias: shipAliasList_() };
+  if (body.action === "shipAliasOff") {
+    var sa = book_().getSheetByName(SH_SALIAS), na = sa ? sa.getLastRow() - 1 : 0, kk = salKey_(body.raw, body.std);
+    if (na > 0) sa.getRange(2, 1, na, SALIAS_HEAD.length).getValues().forEach(function (r, i) { if (salKey_(r[1], r[2]) === kk) sa.getRange(i + 2, 7).setValue(!!body.off); });
+    return { ok: true };
+  }
   var id = String(body.id || "");
   if (!id) return { ok: false, error: "缺少叫料單" };
   var f = shipFind_(sh, id);
@@ -850,7 +894,10 @@ function ship_(body, who) {
       r[8] = JSON.stringify(body.recv || {});
       if (body.slips) r[10] = JSON.stringify(body.slips).slice(0, 45000);
     });
-    if (body.slips) slipWrite_(id, String(body.no || rec.no), String(body.site || rec.site), body.slips, who, now);
+    if (body.slips) {
+      slipWrite_(id, String(body.no || rec.no), String(body.site || rec.site), body.slips, who, now);
+      try { shipAliasBuild_(); } catch (e) {}
+    }
     return { ok: true, ship: rec };
   }
   if (body.action === "shipPhoto") {

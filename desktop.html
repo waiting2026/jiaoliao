@@ -915,24 +915,37 @@ function shipCalc(x,recv){
 function shipOf(x){return S.ships&&S.ships[x.id]}
 function shipStatus(x){var r=shipOf(x);return r&&r.status||"未核對"}
 function shipChip(s){var c={"已到齊":"s-ok","有短少":"s-bad","有多送":"s-warn","部分核對":"s-warn"}[s]||"s-none";return '<span class="st '+c+'">'+esc(s)+'</span>'}
+// 出貨品名對照：以前核對過的「出貨單寫法 → 叫料品名」（後台從「出貨明細」整理，存在「出貨品名對照」分頁）
+function salNz(s){return normT(s).replace(/^[\/|_\-•·．.]+/,"")}
+function lineFull(l){return (lineLabel(l)+" "+[l.size,l.spec].filter(Boolean).join(" ")).trim()}
+function loadSAlias(){return api({action:"shipAlias"}).then(function(j){S.salias=j&&j.ok?j.alias||[]:[];S.saliasErr=j&&j.ok?"":(j&&j.error||"")}).catch(function(e){S.salias=[];S.saliasErr=String(e.message||e)})}
+function salFor(l){var f=salNz(lineFull(l));return (S.salias||[]).filter(function(a){return !a.off&&salNz(a.std)===f}).map(function(a){return salNz(a.raw)}).filter(function(a){return a.length>=4})}
 function loadShips(){return api({action:"shipList"}).then(function(j){if(j.ok){S.ships=j.ships||{};S.shipErr=""}else S.shipErr=j.error||"讀取失敗"}).catch(function(e){S.shipErr=String(e.message||e)})}
 function pShip(){
+  if(!S.salias&&!S.salLoading){S.salLoading=1;loadSAlias().then(function(){S.salLoading=0;if(S.page==="ship"){if(S.shipD&&S.shipD.loaded&&!S.shipD.dirty){S.shipD=null}render()}})}
   if(!S.ships&&!S.shipErr){loadShips().then(function(){if(S.page==="ship")render()});return hero("叫料紀錄","出貨核對",[])+'<div class="spin">讀取核對紀錄中…</div>'}
   if(S.shipErr)return hero("叫料紀錄","出貨核對",[])+'<div class="content"><div class="panel"><div class="warn">讀取失敗：'+esc(S.shipErr)+'<br>如果寫「未知的動作」，代表後台還沒更新到有出貨核對的版本。</div></div></div>';
   var f=S.shipF||(S.shipF={tab:"待核對",site:""});
-  var cnt={"待核對":0,"有問題":0,"已到齊":0,"全部":S.orders.length};
+  var cnt={"待核對":0,"有問題":0,"已到齊":0,"全部":S.orders.length,"品名對照":(S.salias||[]).length};
   S.orders.forEach(function(x){var s=shipStatus(x);if(s==="已到齊")cnt["已到齊"]++;else if(s==="有短少"||s==="有多送")cnt["有問題"]++;else cnt["待核對"]++});
   var list=S.orders.filter(function(x){var s=shipStatus(x);if(f.site&&O(x).site!==f.site)return false;
     if(f.tab==="已到齊")return s==="已到齊";if(f.tab==="有問題")return s==="有短少"||s==="有多送";if(f.tab==="待核對")return s!=="已到齊"&&s!=="有短少"&&s!=="有多送";return true});
   if(f.tab==="待核對")list=list.slice().sort(function(a,b){return (oDue(a)||"9").localeCompare(oDue(b)||"9")});
+  if(f.tab==="品名對照")return hero("叫料紀錄","出貨核對",["品名對照 "+cnt["品名對照"]+" 筆"])+'<div class="content">'+salPage(cnt)+'</div>';
   var sel=S.orders.filter(function(x){return x.id===S.shipSel})[0];
   var sites=S.orders.map(function(x){return O(x).site}).filter(uniq).sort();
-  var left='<div class="panel"><div class="tabs2">'+["待核對","有問題","已到齊","全部"].map(function(k){return '<button type="button" data-shtab="'+k+'" class="'+(f.tab===k?"on":"")+'">'+k+'<span class="c">'+cnt[k]+'</span></button>'}).join("")+'</div>'+
+  var left='<div class="panel"><div class="tabs2">'+["待核對","有問題","已到齊","全部","品名對照"].map(function(k){return '<button type="button" data-shtab="'+k+'" class="'+(f.tab===k?"on":"")+'">'+k+'<span class="c">'+cnt[k]+'</span></button>'}).join("")+'</div>'+
     '<div class="f"><select class="in grow" id="shSite" aria-label="工地"><option value="">全部工地</option>'+sites.map(function(s){return '<option '+(s===f.site?"selected":"")+'>'+esc(s)+'</option>'}).join("")+'</select></div>'+
     (list.length?'<div class="tw" style="max-height:calc(100vh - 300px)"><table><tr><th>單號／工地</th><th>交貨日</th><th>狀態</th></tr>'+list.map(function(x){var o=O(x),r=shipOf(x);return '<tr class="click'+(x.id===S.shipSel?' sel':'')+'" data-ship="'+esc(x.id)+'"><td><b>'+esc(o.no||"—")+'</b><small>'+esc(o.site)+'・'+esc(x.who)+'</small></td><td>'+esc(oDue(x)||o.dueDate||"")+(oDue(x)&&oDue(x)<TODAY&&shipStatus(x)==="未核對"?'<small style="color:#c0392b">已過交貨日</small>':'')+'</td><td>'+shipChip(shipStatus(x))+(r&&r.photos&&r.photos.length?'<small>📷 '+r.photos.length+'</small>':'')+'</td></tr>'}).join("")+'</table></div>':'<div class="empty">這裡沒有叫料單</div>')+'</div>';
   var right=sel?shipDetail(sel):'<div class="panel"><div class="empty" style="padding:60px 20px">← 從左邊選一張叫料單開始核對<br><small style="color:var(--mu)">每個品項填到貨數量，或上傳出貨單照片讓系統幫你讀數量</small></div></div>';
   return hero("叫料紀錄","出貨核對",["待核對 "+cnt["待核對"]+" 張","有問題 "+cnt["有問題"]+" 張","照片存在雲端硬碟「叫料小幫手_出貨照片」"])+'<div class="content"><div class="ship2">'+left+right+'</div></div>';
 }
+function salPage(cnt){var L=(S.salias||[]).slice().sort(function(a,b){return poShort(a.v).localeCompare(poShort(b.v),"zh-Hant")||a.std.localeCompare(b.std,"zh-Hant")});
+  return '<div class="panel"><div class="tabs2">'+["待核對","有問題","已到齊","全部","品名對照"].map(function(k){return '<button type="button" data-shtab="'+k+'" class="'+(S.shipF.tab===k?"on":"")+'">'+k+(k==="品名對照"?'':'<span class="c">'+cnt[k]+'</span>')+'</button>'}).join("")+'</div>'+
+    '<div class="note">廠商出貨單上的寫法常跟我們叫料單不一樣。每次「💾 儲存核對結果」時，系統會把出貨單明細裡「出貨單品名 → 對應叫料品項」記下來，之後別張單出現同樣寫法就會直接對到。<br>如果有對錯的，按「停用」就不會再用（試算表「出貨品名對照」分頁也看得到，停用欄打勾一樣有效）。</div>'+
+    (S.saliasErr?'<div class="warn">讀取失敗：'+esc(S.saliasErr)+'（後台可能還沒更新）</div>':'')+
+    '<div class="f"><input class="in grow" id="shSalQ" type="search" placeholder="找廠商或品名，例如：角鐵、鋐霖" aria-label="搜尋品名對照"></div>'+
+    (L.length?'<div class="tw" style="max-height:calc(100vh - 360px)"><table><tr><th>廠商</th><th>出貨單上的寫法</th><th>對應叫料品名</th><th class="n">對到次數</th><th>最近叫料單</th><th></th></tr>'+L.map(function(a,i){return '<tr data-salrow="1"'+(a.off?' style="opacity:.5"':'')+'><td>'+esc(poShort(a.v))+'</td><td>'+esc(a.raw)+'</td><td><b>'+esc(a.std)+'</b></td><td class="n">'+a.n+'</td><td>'+esc(a.no)+'<small>'+esc(a.at)+'</small></td><td>'+(a.off?'<span class="st s-none">已停用</span> <button type="button" class="btn sm" data-saloff="'+i+'|0">恢復</button>':'<button type="button" class="btn sm" data-saloff="'+i+'|1">停用</button>')+'</td></tr>'}).join("")+'</table></div>':'<div class="empty">'+(S.salias?'還沒有對照。儲存出貨核對後就會慢慢累積。':'讀取中…')+'</div>')+'</div>'}
 function shipDetail(x){
   var o=O(x),r=shipOf(x)||{photos:[],recv:{}};
   var d=S.shipD&&S.shipD.id===x.id?S.shipD:(S.shipD={id:x.id,recv:JSON.parse(JSON.stringify(r.recv||{})),note:r.note||"",sug:{},dirty:false});
@@ -995,8 +1008,8 @@ function parseSlip(text){
   var pend=names.filter(function(n){return n.qty==null}),qu=qtys.filter(function(q){return q.u}),use=qtys.length===pend.length?qtys:qu.length===pend.length?qu:pend.length===1&&qu.length?qu:null;
   if(pend.length&&use)pend.forEach(function(n,i){n.qty=use[i].v});
   s.items=names.map(function(n){return {name:n.name,qty:n.qty==null?"":n.qty,lk:""}});return s}
-function matchSlip(x,s){var ls=lines(x),P=[];
-  s.items.forEach(function(it,a){var A=numToks(it.name),ca=slipCjk(it.name);ls.forEach(function(l,b){var B=numToks(lineLabel(l)+" "+(l.size||"")+" "+(l.spec||""));
+function matchSlip(x,s){var ls=lines(x),P=[],AL=ls.map(salFor);
+  s.items.forEach(function(it,a){var nn=salNz(it.name);ls.forEach(function(l,b){if(nn&&AL[b].indexOf(nn)>=0)P.push({a:a,b:b,s:3})});var A=numToks(it.name),ca=slipCjk(it.name);ls.forEach(function(l,b){var B=numToks(lineLabel(l)+" "+(l.size||"")+" "+(l.spec||""));
     var inter=B.filter(function(v){return A.indexOf(v)>=0}).length,num=B.length?inter/B.length:0,txt=slipDice(ca,slipCjk(lineLabel(l)));
     if(txt>0||!ca||!slipCjk(lineLabel(l)))P.push({a:a,b:b,s:.5*txt+.5*num+(it.qty!==""&&+it.qty===(+l.qty||0)?.25:0)})})});
   P.sort(function(p,q){return q.s-p.s});var ua={},ub={};P.forEach(function(p){if(p.s<.4||ua[p.a]||ub[p.b])return;ua[p.a]=ub[p.b]=1;s.items[p.a].lk=lkey(ls[p.b],p.b)});return s}
@@ -1004,8 +1017,8 @@ function slipRecv(x,d){var m={};(d.slips||[]).forEach(function(s){(s.items||[]).
 function normT(s){return String(s||"").replace(/[！-～]/g,function(c){return String.fromCharCode(c.charCodeAt(0)-0xFEE0)}).replace(/[″”〃]/g,'"').replace(/[′’]/g,"'").replace(/\s+/g,"").toLowerCase()}
 // 用照片讀到的文字找每個品項的到貨數量。Google 讀表格常把每一格拆成一行，所以從品名那行往下找，直到下一個品項為止；優先取「數字＋單位」（例如 45支）。
 // LINE 助理建的單（LN 開頭）規格常寫在品名裡（例如「牙條 3分」），所以品名只比中文字、規格改比數字（3分＝3/8"），寫法不同也對得到。
-function ocrKey(l){var full=[l.name,l.size,l.spec].filter(Boolean).join(" ");var al=function(v){return slipNorm(v).replace(/[^a-z\u4e00-\u9fff]/g,"")};return {nm:normT(l.name),al:al(l.name),alf:al,cj:slipCjk(l.name),nt:numToks(full).filter(function(v){return +v>0})}}
-function ocrScore(K,t){var s=0,cj=slipCjk(t);if(K.nm&&t.indexOf(K.nm)>=0)s=3;else if(K.al.length>=3&&K.alf(t).indexOf(K.al)>=0)s=3;else if(K.cj.length>=2&&cj.indexOf(K.cj)>=0)s=3;else if(K.cj.length>=2&&slipDice(cj,K.cj)>=.6)s=2;else if(K.cj.length>=2&&cj.indexOf(K.cj.slice(0,2))>=0)s=1;
+function ocrKey(l){var full=[l.name,l.size,l.spec].filter(Boolean).join(" ");var al=function(v){return slipNorm(v).replace(/[^a-z\u4e00-\u9fff]/g,"")};return {nm:normT(l.name),al:al(l.name),alf:al,cj:slipCjk(l.name),nt:numToks(full).filter(function(v){return +v>0}),alt:salFor(l)}}
+function ocrScore(K,t){if(K.alt&&K.alt.some(function(a){return t.indexOf(a)>=0}))return 5;var s=0,cj=slipCjk(t);if(K.nm&&t.indexOf(K.nm)>=0)s=3;else if(K.al.length>=3&&K.alf(t).indexOf(K.al)>=0)s=3;else if(K.cj.length>=2&&cj.indexOf(K.cj)>=0)s=3;else if(K.cj.length>=2&&slipDice(cj,K.cj)>=.6)s=2;else if(K.cj.length>=2&&cj.indexOf(K.cj.slice(0,2))>=0)s=1;
   if(s&&K.nt.length){var T=numToks(t);if(K.nt.every(function(v){return T.indexOf(v)>=0}))s+=2}return s}
 function ocrMatch(x,text){
   var tl=String(text||"").split(/\n/).map(normT).filter(Boolean),out={},ls=lines(x),KS=ls.map(ocrKey);
@@ -1052,6 +1065,8 @@ function resizeImg(file){return new Promise(function(ok,no){var fr=new FileReade
 function shipClick(e){
   var t,q=function(s){return e.target.closest(s)};if(S.page!=="ship")return false;
   if(t=q("[data-shtab]")){S.shipF.tab=t.dataset.shtab;render();return true}
+  if(t=q("[data-saloff]")){var so=t.dataset.saloff.split("|"),L0=(S.salias||[]).slice().sort(function(a,b){return poShort(a.v).localeCompare(poShort(b.v),"zh-Hant")||a.std.localeCompare(b.std,"zh-Hant")}),a0=L0[+so[0]];if(!a0)return true;t.disabled=true;
+    api({action:"shipAliasOff",raw:a0.raw,std:a0.std,off:so[1]==="1"}).then(function(j){if(!j.ok)throw new Error(j.error);a0.off=so[1]==="1";toast(a0.off?"已停用，之後不會再用這組對照":"已恢復");render()}).catch(function(e){t.disabled=false;toast("失敗："+(e.message||e))});return true}
   if(t=q("[data-ship]")){if(S.shipD&&S.shipD.dirty&&S.shipD.id!==t.dataset.ship&&!confirm("這張還沒儲存，確定要換別張嗎？"))return true;S.shipSel=t.dataset.ship;S.shipD=null;render();return true}
   var x=S.orders.filter(function(o){return o.id===S.shipSel})[0],d=S.shipD;if(!x||!d)return false;
   if(q("[data-shall]")){lines(x).forEach(function(l,i){d.recv[lkey(l,i)]=+l.qty||0});d.sug={};d.dirty=true;d.msg="";shipRefresh();return true}
@@ -1065,10 +1080,11 @@ function shipClick(e){
   if(t=q("[data-phdel]")){if(!confirm("刪除這張照片？（會移到雲端硬碟的垃圾桶）"))return true;api({action:"shipDelPhoto",id:x.id,fileId:t.dataset.phdel}).then(function(j){if(!j.ok)throw new Error(j.error);S.ships[x.id]=j.ship;shipRefresh();toast("已刪除照片")}).catch(function(err){toast("刪除失敗："+(err.message||err))});return true}
   if(t=q("[data-phview]")){var src=S.img&&S.img[t.dataset.phview];if(src){var v=document.createElement("div");v.className="phbig";v.innerHTML='<img src="'+src+'" alt="出貨照片"><span>點一下關閉</span>';v.onclick=function(){v.remove()};document.body.appendChild(v)}return true}
   if(t=q("[data-shsave]")){var c=shipCalc(x,d.recv),o=O(x);t.disabled=true;t.textContent="儲存中…";
-    api({action:"shipSave",id:x.id,no:o.no,site:o.site,recv:d.recv,status:c.status,note:($("shNote")||{}).value||"",slips:(d.slips||[]).map(function(s){return {vendor:s.vendor||"",no:s.no||"",date:s.date||"",fileId:s.fileId||"",items:(s.items||[]).filter(function(it){return String(it.name||"").trim()}).map(function(it){var li=-1;lines(x).forEach(function(l,i){if(lkey(l,i)===it.lk)li=i});var l=li>=0?lines(x)[li]:null;return {name:String(it.name).trim(),qty:it.qty===""||it.qty==null?"":+it.qty,lk:it.lk||"",lkName:l?(lineLabel(l)+" "+[l.size,l.spec].filter(Boolean).join(" ")).trim():""}})}})}).then(function(j){if(!j.ok)throw new Error(j.error);S.ships[x.id]=j.ship;S.shipD=null;toast("已儲存："+(c.status||"未核對"));render()}).catch(function(err){t.disabled=false;t.textContent="💾 儲存核對結果";toast("儲存失敗："+(err.message||err))});return true}
+    api({action:"shipSave",id:x.id,no:o.no,site:o.site,recv:d.recv,status:c.status,note:($("shNote")||{}).value||"",slips:(d.slips||[]).map(function(s){return {vendor:s.vendor||"",no:s.no||"",date:s.date||"",fileId:s.fileId||"",items:(s.items||[]).filter(function(it){return String(it.name||"").trim()}).map(function(it){var li=-1;lines(x).forEach(function(l,i){if(lkey(l,i)===it.lk)li=i});var l=li>=0?lines(x)[li]:null;return {name:String(it.name).trim(),qty:it.qty===""||it.qty==null?"":+it.qty,lk:it.lk||"",lkName:l?(lineLabel(l)+" "+[l.size,l.spec].filter(Boolean).join(" ")).trim():""}})}})}).then(function(j){if(!j.ok)throw new Error(j.error);S.ships[x.id]=j.ship;S.shipD=null;loadSAlias().then(function(){if(S.page==="ship")render()});toast("已儲存："+(c.status||"未核對"));render()}).catch(function(err){t.disabled=false;t.textContent="💾 儲存核對結果";toast("儲存失敗："+(err.message||err))});return true}
   return false;
 }
-function shipInput(e){if(S.page!=="ship"||!S.shipD)return false;var t=e.target;
+function shipInput(e){if(S.page==="ship"&&e.target.id==="shSalQ"){var w=e.target.value.trim().toLowerCase().split(/\s+/).filter(Boolean);document.querySelectorAll("#page tr[data-salrow]").forEach(function(r){var tx=r.textContent.toLowerCase();r.style.display=w.every(function(k){return tx.indexOf(k)>=0})?"":"none"});return true}
+  if(S.page!=="ship"||!S.shipD)return false;var t=e.target;
   if(t.dataset.recv!==undefined){S.shipD.recv[t.dataset.recv]=t.value===""?"":+t.value;delete S.shipD.sug[t.dataset.recv];S.shipD.dirty=true;return true}
   if(t.id==="shNote"){S.shipD.note=t.value;S.shipD.dirty=true;return true}
   if(t.dataset.slv){var a=t.dataset.slv.split("|");S.shipD.slips[+a[0]][a[1]]=t.value;S.shipD.dirty=true;return true}
