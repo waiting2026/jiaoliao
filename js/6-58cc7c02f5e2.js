@@ -9,7 +9,7 @@
   var DEL_KEY="jiaoliao_sync_delq";
   var SITEQ_KEY="jiaoliao_sync_siteq";
   // 部署 Google Apps Script 後，把網頁應用程式網址貼在這裡
-  var SYNC_URL="https://script.google.com/macros/s/AKfycbxQcB325ifXMLRdyureXYkWN0VSLtVPvba_qVZ89hPLT8z2QjPXtteHQoQZuiCqmHMR/exec";
+  var SYNC_URL="https://script.google.com/macros/s/AKfycbwf1DwO6ARo_ePfa3TT3ZPecLmNnqjksK3sPxcIN-5_Obn3mHSQerYo1rRzQRJyNtM/exec";
 
   function jget(k,d){try{var s=localStorage.getItem(k);return s?JSON.parse(s):d}catch(e){return d}}
   var rawSet=Storage.prototype.setItem;
