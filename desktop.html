@@ -95,7 +95,7 @@ tr.sel td{background:var(--accl)}
 .phbig{position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;cursor:zoom-out;color:#fff;font-size:13px}.phbig img{max-width:94vw;max-height:88vh;border-radius:8px}
 .slip{border:1px solid var(--bd,#e3e6ea);border-radius:10px;padding:10px;margin-top:8px}.slh{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:6px}.slh label{font-size:12px;color:var(--mu)}.slh .in{display:block;width:170px}.slh .btn{margin-left:auto}.slt{width:100%}.slt td,.slt th{padding:3px 4px}.slt td:first-child .in{width:100%;min-width:220px}.slt select.in{width:100%;min-width:240px}.slt tr.nolk td:first-child .in{background:#fff6d6}
 .ocr{white-space:pre-wrap;background:#f6f7f9;border-radius:10px;padding:10px;font-size:12px;max-height:220px;overflow:auto;margin:6px 0 0}.s-bad{background:var(--redl);color:var(--red)}.s-wait{background:var(--amberl);color:var(--amber)}.s-go{background:var(--accl);color:var(--acc2)}.s-line{background:#06c755;color:#fff;font-weight:700;font-size:11px;padding:0 7px}
-.note{margin:12px 18px;background:var(--accl);border-radius:14px;padding:10px 14px}
+.tips{margin:6px 0 6px;padding-left:4px;list-style:none}.tips li{margin:4px 0}.tips small{color:var(--mu)}.note{margin:12px 18px;background:var(--accl);border-radius:14px;padding:10px 14px}
 .warn{margin:12px 18px;background:var(--amberl);border-radius:14px;padding:10px 14px}
 .empty{padding:28px 18px;color:var(--mu);text-align:center}
 .bar-row{display:grid;grid-template-columns:120px 1fr 80px;gap:10px;align-items:center;padding:9px 20px;border-bottom:1px solid var(--line)}
@@ -1026,11 +1026,28 @@ function ocrMatch(x,text){
 function applyOcr(x,d,text,quiet){var m=ocrMatch(x,text||""),sm=slipRecv(x,d),n=0,chg=0;Object.keys(sm).forEach(function(k){m[k]=sm[k]});
   Object.keys(d.sug).forEach(function(k){if(!(k in m)){d.recv[k]="";delete d.sug[k];chg++}});
   Object.keys(m).forEach(function(k){if(d.recv[k]===undefined||d.recv[k]===""||d.sug[k]){if(d.recv[k]!==m[k])chg++;d.recv[k]=m[k];d.sug[k]=1;n++}});d.dirty=d.dirty||chg>0;
-  if(!n){if(!quiet)d.msg='照片上的字沒有對到品項，請在下面「出貨單明細」選對應的叫料品項，或手動填數量。';return}
-  var c=shipCalc(x,d.recv),ls=lines(x),bad=[],miss=[];
-  ls.forEach(function(l,i){var s=c.line[lkey(l,i)];if(s==="short"||s==="none")bad.push(lineLabel(l)+" "+(l.size||"")+"（叫 "+(+l.qty||0)+"，到 "+d.recv[lkey(l,i)]+"）");else if(s==="over")bad.push(lineLabel(l)+" "+(l.size||"")+"（多送）");else if(!s)miss.push(lineLabel(l)+" "+(l.size||""))});
-  var head=c.status==="已到齊"?'<b style="color:#1e7d32">判讀結果：全部到齊 ✓</b>':c.status==="有短少"?'<b style="color:#c0392b">判讀結果：有短少</b>':c.status==="有多送"?'<b style="color:#b26a00">判讀結果：有多送</b>':'<b>判讀結果：部分品項已對到</b>';
-  d.msg=head+'　照片對到 <b>'+n+'</b> 項（黃色框）'+(bad.length?'<br>有問題：'+bad.map(esc).join("、"):'')+(miss.length?'<br>照片上沒找到：'+miss.map(esc).join("、")+'（請手動填）':'')+'<br><small>請對照照片確認後按「💾 儲存核對結果」。</small>';}
+  if(!n&&quiet)return;
+  d.msg=shipTips(x,d,text,n);}
+// 判讀後的提醒：像人工核對一樣，列出要注意的地方（少送、多送、沒送、出貨單上多出來的、沒讀到數量、多張單、照片不清楚）
+function slipNos(text){var o=[],re=/(?:單號|車號)\s*[:：]?\s*([A-Z0-9][A-Z0-9\-]{7,19})/gi,m;while((m=re.exec(String(text||""))))if(/\d{5}/.test(m[1])&&o.indexOf(m[1].toUpperCase())<0)o.push(m[1].toUpperCase());return o}
+function shipTips(x,d,text,n){
+  var c=shipCalc(x,d.recv),ls=lines(x),nm=function(l){return (lineLabel(l)+" "+[l.size,l.spec].filter(Boolean).join(" ")).trim()};
+  var short=[],over=[],miss=[],T=[];
+  ls.forEach(function(l,i){var k=lkey(l,i),st=c.line[k],w=+l.qty||0,v=d.recv[k];
+    if(st==="none")short.push(nm(l)+"（叫 "+w+"，到 0）");else if(st==="short")short.push(nm(l)+"（叫 "+w+"，到 "+v+"，少 "+(w-v)+"）");
+    else if(st==="over")over.push(nm(l)+"（叫 "+w+"，到 "+v+"，多 "+(v-w)+"）");else if(!st)miss.push(nm(l)+" "+w+" "+(l.unit||""))});
+  var extra=[],noq=[];(d.slips||[]).forEach(function(sl){(sl.items||[]).forEach(function(it){var t=String(it.name||"").trim();if(!t)return;if(!it.lk)extra.push(t+(it.qty!==""&&it.qty!=null?" "+it.qty:""));else if(it.qty===""||it.qty==null)noq.push(t)})});
+  var nos=slipNos(text),li=function(icon,title,arr,tip){return '<li>'+icon+' <b>'+title+'</b>'+(arr&&arr.length?'：'+arr.map(esc).join("、"):'')+(tip?'<br><small>'+tip+'</small>':'')+'</li>'};
+  if(short.length)T.push(li("🔴","少送／沒送",short,"跟廠商確認會不會補送，可以寫在下面備註"));
+  if(over.length)T.push(li("🟠","多送",over,"確認是不是送錯，或是別張單的貨"));
+  if(miss.length)T.push(li("⚪","叫料單有、照片上沒找到",miss,"可能這次沒送，也可能是照片的字沒讀到，請對照照片手動填（沒送就填 0）"));
+  if(extra.length)T.push(li("🟡","出貨單上有、叫料單沒有",extra,"可能是別張叫料單的貨、廠商送錯，或是品名寫法不同：請在下面「出貨單明細」選對應的叫料品項"));
+  if(noq.length)T.push(li("🟡","有讀到品名、沒讀到數量",noq,"請在下面「出貨單明細」補上數量"));
+  if(nos.length>1)T.push(li("📄","照片裡有 "+nos.length+" 張出貨單",nos,"請確認每一張都是這張叫料單的貨"));
+  if(miss.length>=3&&n<ls.length/2)T.push(li("📷","照片的字讀得不太清楚",null,"建議一張出貨單拍一張、拍正、靠近一點、避開反光和陰影，再上傳一次會比較準"));
+  var head=!n?'<b>判讀結果：照片上的字沒有對到品項</b>':c.status==="已到齊"?'<b style="color:#1e7d32">判讀結果：全部到齊 ✓</b>':c.status==="有短少"?'<b style="color:#c0392b">判讀結果：有短少</b>':c.status==="有多送"?'<b style="color:#b26a00">判讀結果：有多送</b>':'<b>判讀結果：部分品項已對到</b>';
+  return head+(n?'　照片對到 <b>'+n+'</b> / '+ls.length+' 項（黃色框）':'')+(T.length?'<ul class="tips">'+T.join("")+'</ul>':'')+'<small>請對照照片確認，數字不對直接改，確認後按「💾 儲存核對結果」。</small>';
+}
 function resizeImg(file){return new Promise(function(ok,no){var fr=new FileReader();fr.onerror=no;fr.onload=function(){var im=new Image();im.onerror=function(){no(new Error("這個檔案不是照片"))};im.onload=function(){var k=Math.min(1,1800/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext("2d").drawImage(im,0,0,c.width,c.height);ok(c.toDataURL("image/jpeg",0.85))};im.src=fr.result};fr.readAsDataURL(file)})}
 function shipClick(e){
   var t,q=function(s){return e.target.closest(s)};if(S.page!=="ship")return false;
