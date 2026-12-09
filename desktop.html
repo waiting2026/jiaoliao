@@ -762,11 +762,15 @@ function poRgHtml(lock){var g=poRg();return '<div class="f porg"><b>比價期間
   '<small style="color:var(--mu)">只用這段期間的報價比價，月份寫民國年，例如 114.01'+(lock?'；已下單的單不會改掉當時選的價格':'')+'</small></div>'}
 function poReprice(x,d){if(!d||(d.saved==="已下單"&&!d.edit))return;if(!d.saved&&!d.dirty){poAuto(x,d,"best");d.dirty=false;return}
   lines(x).forEach(function(l,i){var y=d.lines[lkey(l,i)];if(y&&y.v)poSet(y,y.v,null)});d.dirty=true}
-function poTop(k){if(!k)return [];var by=poLatest(k);return Object.keys(by).map(function(v){return {v:v,p:by[v].p,dk:by[v].dk||String(by[v][PI.date]||"")}}).sort(function(a,b){return a.p-b.p})}
+var PO_AREA={};
+function poBlk(v){var t=S.tables[VEND_TB];if(PO_AREA.sel!==S.poSel||PO_AREA.t!==t){var x=S.orders.filter(function(o){return o.id===S.poSel})[0];PO_AREA={sel:S.poSel,t:t,site:x?O(x).site:"",m:{}}}
+  if(!Object.prototype.hasOwnProperty.call(PO_AREA.m,v))PO_AREA.m[v]=areaBlock(v,PO_AREA.site);return PO_AREA.m[v]}
+function poBlkAll(x,d){var out={};lines(x).forEach(function(l,i){var y=d.lines[lkey(l,i)];if(y&&y.k)Object.keys(poLatest(y.k)).forEach(function(v){var w=poBlk(v);if(w)out[v]=w});if(y&&y.v&&poBlk(y.v))out[y.v]=poBlk(y.v)});return out}
+function poTop(k){if(!k)return [];var by=poLatest(k);return Object.keys(by).filter(function(v){return !poBlk(v)}).map(function(v){return {v:v,p:by[v].p,dk:by[v].dk||String(by[v][PI.date]||"")}}).sort(function(a,b){return a.p-b.p})}
 function poShort(v){return String(v||"").replace(/(股份)?有限公司$|企業社$/,"")}
 function poLabel(l){return [lineLabel(l),l.size,l.spec].filter(Boolean).join(" ")}
 function poPrice(y){return y.p!==""&&y.p!=null&&isFinite(+y.p)?+y.p:(y.q!==""&&y.q!=null?+y.q:null)}
-function poSet(y,v,why){var t=poTop(y.k),i=-1;t.forEach(function(z,j){if(z.v===v)i=j});y.v=v;y.q=i>=0?t[i].p:"";y.rank=i>=0?i+1:"";if(y.rank===1)y.why="";else if(why!=null)y.why=why}
+function poSet(y,v,why){var t=poTop(y.k),i=-1;t.forEach(function(z,j){if(z.v===v)i=j});y.v=v;y.q=i>=0?t[i].p:"";if(i<0&&y.k){var L=poLatest(y.k)[v];if(L&&L.p!=null)y.q=L.p}y.rank=i>=0?i+1:"";if(y.rank===1)y.why="";else if(why!=null)y.why=why}
 function poAuto(x,d,mode){lines(x).forEach(function(l,i){var y=d.lines[lkey(l,i)];if(!y||!y.k)return;var t=poTop(y.k);if(!t.length)return;
   var hit=mode!=="best"&&t.filter(function(z){return z.v===mode})[0];if(mode!=="best"&&!hit)return;poSet(y,hit?mode:t[0].v,hit?"整張同一家較方便":null);y.p=""});d.dirty=true}
 function poDraft(x){
@@ -791,6 +795,7 @@ function pPo(){
   var P=S_pr(),H=function(p){return hero("採購","比價下單",p||[])};
   if(!P.rows&&!P.err){loadPrice().then(function(){if(S.page==="cmp")render()});return H()+'<div class="spin">讀取價目表中…</div>'}
   if(!S.pos&&!S.poErr){loadPos().then(function(){if(S.page==="cmp")render()});return H()+'<div class="spin">讀取下單紀錄中…</div>'}
+  var VT=S.tables[VEND_TB];if(!VT)loadTable(VEND_TB);if(!VT||VT.loading)return H()+'<div class="spin">讀取廠商送貨區域中…</div>';
   if(P.err||S.poErr)return H()+'<div class="content"><div class="panel"><div class="warn">讀取失敗：'+esc(P.err||S.poErr)+'<br>如果寫「未知的動作」，代表後台還沒更新到有比價下單的版本。</div></div></div>';
   var f=S.poF||(S.poF={tab:"待比價",site:""}),cnt={"待比價":0,"比價中":0,"已下單":0,"全部":S.orders.length};
   S.orders.forEach(function(x){cnt[poStatus(x)]++});
@@ -817,15 +822,16 @@ function poDetail(x){
     var match=y.k?'<small>價目表：'+esc(kn)+(y.near?' <span class="st s-warn">'+(y.near==="不限材質"?'沒寫材質，':'')+'相近，請確認</span>':'')+(lock?'':' <a href="#" data-pokx="'+esc(lk)+'">改</a>')+'</small>':(lock?'':'<input class="in" style="width:100%;margin-top:4px" list="poKeys" data-pok="'+esc(lk)+'" placeholder="在價目表找這個品項…" aria-label="對應價目表品項">');
     var why=y.v&&y.rank!==1?'<select class="in" data-pow="'+esc(lk)+'" aria-label="改選原因"'+(lock?' disabled':'')+'>'+PO_WHY.map(function(w){return '<option value="'+esc(w)+'"'+(w===(y.why||"")?' selected':'')+'>'+(w||"選改選原因…")+'</option>'}).join("")+'</select>':'';
     return '<tr><td>'+(i+1)+'</td><td><b>'+esc(y.name||poLabel(l))+'</b>'+match+'</td><td class="n">'+esc(l.qty)+' '+esc(l.unit||"")+'</td><td>'+chips+'</td>'+
-      '<td><input class="in" style="width:130px" list="poVend" data-pov="'+esc(lk)+'" value="'+esc(y.v||"")+'" placeholder="廠商" aria-label="下單廠商"'+(lock?' disabled':'')+'>'+why+'</td>'+
+      '<td><input class="in" style="width:130px" list="poVend" data-pov="'+esc(lk)+'" value="'+esc(y.v||"")+'" placeholder="廠商" aria-label="下單廠商"'+(lock?' disabled':'')+'>'+(y.v&&poBlk(y.v)?'<span class="st s-bad">不送'+esc(poBlk(y.v))+'</span>':'')+why+'</td>'+
       '<td class="n">'+(y.q!==""&&y.q!=null?pMoney(+y.q):'—')+'</td>'+
       '<td class="n"><input class="in" style="width:86px;text-align:right" type="number" min="0" step="any" inputmode="decimal" data-pop="'+esc(lk)+'" value="'+esc(y.p==null?"":y.p)+'" placeholder="'+(y.q!==""&&y.q!=null?esc(y.q):"單價")+'" aria-label="議價單價"'+(lock?' disabled':'')+'></td>'+
       '<td class="n">'+(p!=null&&y.v?pMoney(poR2(p*n)):'—')+'</td></tr>'}).join("");
   var diff=poR2(s.total-s.best),site=S.sites.filter(function(z){return z.name===o.site})[0]||{};
-  var vs=Object.keys(s.vs);
+  var vs=Object.keys(s.vs),blk=poBlkAll(x,d),bk=Object.keys(blk);
+  var blkNote=bk.length?'<div class="note">🚚 這些廠商不送到這個工地，已經不列入推薦：'+bk.map(function(v){return '<b>'+esc(poShort(v))+'</b>（不送'+esc(blk[v])+'）'}).join("、")+'<br><small>要改送貨地區：左邊「廠商資料」→ 常用廠商名單 → 該廠商「✎ 修改」→「不送貨地區」。</small></div>':'';
   return '<div class="panel"><div class="f"><b style="font-size:17px">'+esc(o.no||"")+'　'+esc(o.site||"")+'</b>'+poChip(d.saved||"待比價")+'<small style="color:var(--mu)">叫料人 '+esc(x.who)+'・交貨日 '+esc(o.dueDate||"")+(site.addr?'・'+esc(site.addr):'')+'</small>'+
     '<div class="r">'+(d.dirty?'<span class="st s-warn">未存檔</span>':'')+'</div></div>'+
-    '<div class="f" style="border-top:1px solid var(--line)"><b>整張單前三名廠商</b><small style="color:var(--mu)">依價目表最新報價（'+esc(poRgText())+'），先比「報得齊」再比「便宜」</small></div>'+poRgHtml(lock)+cards+
+    '<div class="f" style="border-top:1px solid var(--line)"><b>整張單前三名廠商</b><small style="color:var(--mu)">依價目表最新報價（'+esc(poRgText())+'），先比「報得齊」再比「便宜」</small></div>'+poRgHtml(lock)+blkNote+cards+
     '<div class="tw"><table class="pot"><tr><th>#</th><th>品名規格</th><th class="n">數量</th><th>最便宜前三家（點一下選）</th><th>下單廠商</th><th class="n">報價單價</th><th class="n">議價單價</th><th class="n">小計</th></tr>'+rows+'</table></div>'+
     '<div class="posum"><div>比價最低合計 <b>'+pMoney(s.best)+'</b></div><div>這次下單合計 <b>'+pMoney(s.total)+'</b>'+(s.best&&diff?'<small class="'+(diff>0?'up':'dn')+'">'+(diff>0?'比最低多 ':'比最低少 ')+pMoney(Math.abs(diff))+'</small>':'')+'</div>'+
     (vs.length?'<div>分給 '+vs.map(function(v){return esc(v)+' '+pMoney(s.vs[v])}).join("、")+'</div>':'')+(s.miss?'<div style="color:var(--red)">還有 '+s.miss+' 項沒選廠商或沒有單價</div>':'')+'<small style="color:var(--mu)">金額都是未稅</small></div>'+
@@ -846,6 +852,8 @@ function poSave(x,status,btn){
     var nowhy=Object.keys(d.lines).filter(function(k){var y=d.lines[k];return y.v&&y.rank!==1&&y.rank!==""&&!y.why}).length;
     if(nowhy){alert("有 "+nowhy+" 項沒有選最便宜的廠商，請在「下單廠商」下面選改選原因。");return}
     if(s.miss&&!confirm("還有 "+s.miss+" 項沒選廠商或沒有單價，確定要下單嗎？"))return;
+    var bad={};Object.keys(d.lines).forEach(function(k){var y=d.lines[k];if(y.v&&poBlk(y.v))bad[y.v]=poBlk(y.v)});
+    var bv=Object.keys(bad);if(bv.length&&!confirm(bv.map(function(v){return poShort(v)+" 不送"+bad[v]}).join("、")+"（依廠商資料的「不送貨地區」）。\n確定還是要給這家下單嗎？"))return;
   }
   btn.disabled=true;btn.textContent="存檔中…";
   api({action:"poSave",id:x.id,no:o.no||"",site:o.site||"",status:status,lines:d.lines,date:d.date,due:d.due,note:d.note,quoted:s.best,total:s.total}).then(function(j){
@@ -1123,23 +1131,36 @@ function saveSites(list){return api({action:"saveSites",sites:list}).then(functi
 // ---------- 廠商資料（試算表「常用廠商名單」「案場採購紀錄」） ----------
 function loadTable(name){
   S.tables[name]={loading:true};
-  return api({action:"table",name:name}).then(function(j){if(j.ok&&!j.head)j={ok:false,error:"後台還沒更新到新版"};S.tables[name]=j;if(S.page==="vendor")render()}).catch(function(e){S.tables[name]={ok:false,error:String(e)};if(S.page==="vendor")render()});
+  return api({action:"table",name:name}).then(function(j){if(j.ok&&!j.head)j={ok:false,error:"後台還沒更新到新版"};S.tables[name]=j;if(S.page==="vendor"||S.page==="cmp")render()}).catch(function(e){S.tables[name]={ok:false,error:String(e)};if(S.page==="vendor"||S.page==="cmp")render()});
 }
+function vDelIdx(H){var i=H.indexOf("刪除（打勾）");return i>=0?i:H.length-1}
+// ---------- 廠商送貨區域：「常用廠商名單」的「不送貨地區」欄，寫地名用頓號隔開（例如：湖口、高雄） ----------
+// 工地名稱或交貨地址裡有這些字，比價下單就不推薦這家；手動填這家會標紅色並在下單前提醒。
+var AREA_COL="不送貨地區",VEND_TB="常用廠商名單";
+function areaNorm(s){return String(s||"").replace(/臺/g,"台").replace(/\s+/g,"")}
+function areaKey(v){return areaNorm(poShort(v)).replace(/(股份)?有限公司$|企業社$|企業行$|商行$|實業$/,"")}
+function areaList(){var t=S.tables[VEND_TB];if(!t||!t.ok)return [];var H=t.head,ai=H.indexOf(AREA_COL),ni=H.indexOf("公司全名"),di=vDelIdx(H);if(ai<0||ni<0)return [];
+  return t.rows.filter(function(r){return !r.v[di]&&String(r.v[ai]).trim()&&String(r.v[ni]).trim()}).map(function(r){return {k:areaKey(r.v[ni]),no:String(r.v[ai]).split(/[、,，;；\/\s]+/).map(areaNorm).filter(Boolean)}}).filter(function(a){return a.k.length>=2})}
+// 這家廠商不送這個工地 → 回傳對到的地名（例如「湖口」）；會送或沒設定 → 回傳 ""
+function areaBlock(vendor,site){if(!vendor||!site)return "";var s=S.sites.filter(function(z){return z.name===site})[0]||{},where=areaNorm(site+" "+(s.addr||"")),vk=areaKey(vendor),hit="";
+  if(vk.length<2)return "";
+  areaList().forEach(function(a){if(hit||(vk.indexOf(a.k)<0&&a.k.indexOf(vk)<0))return;a.no.forEach(function(w){if(!hit&&where.indexOf(w)>=0)hit=w})});return hit}
 function pVendor(){
   var name=S.vTab,t=S.tables[name];
-  var tabs='<div class="tabs2">'+["常用廠商名單","案場採購紀錄"].map(function(n){var tt=S.tables[n];var c=tt&&tt.ok?tt.rows.filter(function(r){return !r.v[tt.head.length-1]}).length:"";return '<button type="button" data-vtab="'+n+'" class="'+(n===name&&!S.vDel?"on":"")+'">'+n+(c!==""?'<span class="c">'+c+'</span>':'')+'</button>'}).join("")+'<button type="button" data-vdeltab="1" class="'+(S.vDel?"on":"")+'">已刪除</button></div>';
+  var tabs='<div class="tabs2">'+["常用廠商名單","案場採購紀錄"].map(function(n){var tt=S.tables[n];var c=tt&&tt.ok?tt.rows.filter(function(r){return !r.v[vDelIdx(tt.head)]}).length:"";return '<button type="button" data-vtab="'+n+'" class="'+(n===name&&!S.vDel?"on":"")+'">'+n+(c!==""?'<span class="c">'+c+'</span>':'')+'</button>'}).join("")+'<button type="button" data-vdeltab="1" class="'+(S.vDel?"on":"")+'">已刪除</button></div>';
   var body;
   if(!t||t.loading)body='<div class="spin">讀取中…</div>';
   else if(!t.ok)body=t.missing?'<div class="warn"><b>試算表裡還沒有廠商資料。</b>請用電腦打開叫料小幫手的 Google 試算表，選「檔案 → 匯入 → 上傳」，選「常用廠商名單_整理版.xlsx」，匯入位置選「插入新工作表」。匯入後會多出「常用廠商名單」「案場採購紀錄」兩個分頁，回來按上面「⟳ 重新整理資料」就會出現。</div>':'<div class="warn">讀取失敗：'+esc(t.error)+'<br>如果寫「未知的動作」或一直失敗，代表後台還沒更新到新版。</div>';
   else{
-    var H=t.head,di=H.length-1,ci=H.indexOf("供應系統/類別");
+    var H=t.head,di=vDelIdx(H),ci=H.indexOf("供應系統/類別");
     var cats=ci>=0?["全部"].concat(t.rows.reduce(function(a,r){String(r.v[ci]).split("、").forEach(function(c){c=c.trim();if(c&&a.indexOf(c)<0)a.push(c)});return a},[])):[];
     var rows=t.rows.filter(function(r){return !!r.v[di]===S.vDel&&(!S.vq||r.v.join(" ").indexOf(S.vq)>=0)&&(S.vcat==="全部"||ci<0||String(r.v[ci]).split("、").map(function(c){return c.trim()}).indexOf(S.vcat)>=0)});
     var show=H.map(function(h,i){return i}).filter(function(i){return i!==di&&H[i]!=="序號"&&H[i]!=="原檔名稱"});
     body='<div class="f"><input class="in grow" id="vq" value="'+esc(S.vq)+'" placeholder="搜尋廠商、品項、案場，例如：富山閥、H型鋼、南海段" aria-label="搜尋">'+(cats.length&&name==="常用廠商名單"?'<select class="in" id="vcat" aria-label="類別">'+cats.map(function(c){return '<option '+(c===S.vcat?"selected":"")+'>'+esc(c)+'</option>'}).join("")+'</select>':'')+'<div class="r"><button type="button" class="btn pri" data-vnew="1">＋ 新增</button></div></div>'+
     (rows.length?'<div class="tw" style="max-height:calc(100vh - 330px)"><table><tr>'+show.map(function(i){return '<th>'+esc(H[i])+'</th>'}).join("")+'<th></th></tr>'+rows.map(function(r){return '<tr>'+show.map(function(i,k){var v=esc(r.v[i]);return '<td style="'+(String(r.v[i]).length>18?"min-width:200px":"white-space:nowrap")+'">'+(k===0?'<b>'+v+'</b>':v)+'</td>'}).join("")+'<td>'+(S.vDel?'<button type="button" class="btn sm" data-vrest="'+r.row+'">恢復</button>':'<button type="button" class="btn sm" data-vedit="'+r.row+'">✎ 修改</button>')+'</td></tr>'}).join("")+'</table></div>':'<div class="empty">沒有資料</div>');
   }
-  return hero("基本資料","廠商資料",["以「常用廠商名單_整理版」為準","存在試算表，只有管理員看得到"])+'<div class="content"><div class="panel">'+tabs+body+'</div></div>';
+  var aNote=name===VEND_TB&&t&&t.ok&&!S.vDel?(t.head.indexOf(AREA_COL)<0?'<div class="note"><b>還沒有「不送貨地區」欄。</b>請打開 Google 試算表的「常用廠商名單」分頁，在第一列最後一個空白格打上「不送貨地區」，回來按「⟳ 重新整理資料」。之後按每家的「✎ 修改」就能填，例如雨助填「湖口、高雄」。</div>':'<div class="note">「不送貨地區」寫地名，用頓號隔開（例如：湖口、高雄）。工地名稱或交貨地址有這些字，比價下單就不會推薦這家。</div>'):'';
+  return hero("基本資料","廠商資料",["以「常用廠商名單_整理版」為準","存在試算表，只有管理員看得到"])+'<div class="content"><div class="panel">'+tabs+aNote+body+'</div></div>';
 }
 function saveRow(name,row,values,del){
   return api({action:"saveRow",name:name,row:row,values:values,del:del}).then(function(j){if(!j.ok)throw new Error(j.error);S.tables[name]=j;S.dlg=null;toast("已儲存到試算表");render()}).catch(function(e){alert("儲存失敗："+(e.message||e))});
@@ -1186,7 +1207,7 @@ function renderDlg(){
     '<div style="margin-top:12px;font-weight:700">收貨人</div><div class="tw"><table><tr><th>姓名</th><th>電話</th><th></th></tr>'+s.ppl.map(function(p,i){return '<tr><td><input class="in" data-pn="'+i+'" value="'+esc(p[0])+'" aria-label="收貨人姓名"></td><td><input class="in" data-pt="'+i+'" value="'+esc(p[1])+'" aria-label="收貨人電話"></td><td><button type="button" class="btn sm danger" data-pdel="'+i+'">刪除</button></td></tr>'}).join("")+'</table></div><button type="button" class="btn" data-padd="1" style="margin-top:8px">＋ 新增收貨人</button>'+
     (s.gone&&s.gone.length?'<div style="margin-top:12px;color:var(--mu)">已刪除的收貨人</div>'+s.gone.map(function(p,i){return '<div style="display:flex;gap:10px;align-items:center;padding:3px 0"><span style="flex:1">'+esc(p[0])+' '+esc(p[1])+'</span><button type="button" class="btn sm" data-prest="'+i+'">恢復</button></div>'}).join(""):"")+
     '<div class="actions">'+(d.isNew?"":'<button type="button" class="btn danger" data-sdel="1" style="margin-right:auto">刪除這個工地</button>')+'<button type="button" class="btn" data-x="1">取消</button><button type="button" class="btn pri" data-ssave="1">儲存</button></div>'}
-  if(d.t==="vrow"){var t=S.tables[d.name],H=t.head,di=H.length-1;
+  if(d.t==="vrow"){var t=S.tables[d.name],H=t.head,di=vDelIdx(H);
     html='<h2>'+(d.row?"✎ 修改":"＋ 新增")+'・'+esc(d.name)+'</h2><div class="grid2">'+H.map(function(hh,i){if(i===di)return "";var v=d.v?d.v[i]:"";var wide=String(v).length>16||/品項|備註|案場|全名/.test(hh);return '<label style="'+(wide?"grid-column:1/-1":"")+'">'+esc(hh)+'<input class="in" data-vf="'+esc(hh)+'" value="'+esc(v)+'"></label>'}).join("")+'</div>'+
     '<div class="actions">'+(d.row?'<button type="button" class="btn danger" data-vdel="1" style="margin-right:auto">刪除</button>':'')+'<button type="button" class="btn" data-x="1">取消</button><button type="button" class="btn pri" data-vsave="1">儲存</button></div>'}
   if(d.t==="user"){var u=d.u;
