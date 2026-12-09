@@ -66,7 +66,7 @@
     gate=document.createElement("div");
     gate.id="loginGate";
     gate.innerHTML='<form class="lg-card" autocomplete="on">'+
-      '<div class="lg-logo"><img src="app-icon-192.png" alt=""><div><h1>工程叫料小幫手</h1><small>請先登入</small></div></div>'+
+      '<div class="lg-logo"><img src="logo-192.png" alt=""><div><h1>工程叫料小幫手</h1><small>請先登入</small></div></div>'+
       '<label for="lgWho">使用人（姓名）</label><input id="lgWho" name="username" autocomplete="username" placeholder="例如：王小明" value="'+esc(c.who||"")+'">'+
       '<label for="lgPw">密碼</label><input id="lgPw" name="password" type="password" inputmode="tel" autocomplete="current-password" placeholder="請輸入密碼">'+
       '<label class="lg-show"><input type="checkbox" id="lgShow"> 顯示密碼</label>'+
