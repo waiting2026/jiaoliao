@@ -321,8 +321,8 @@ const ITEMS=[];menuCatalog.forEach((c,ci)=>c.items.forEach(({it,key,src})=>{
   ITEMS.push({key,cat:src||c.source,g:c.g||"其他",ci,it,sizes,min:nums.length?Math.min(...nums):null,max:nums.length?Math.max(...nums):null,
     hay:(c.g+" "+c.n+" "+it.n+" "+it.v.map(v=>v[0]+" "+v[1]).join(" ")).toLowerCase()})}));
 const vKey=(itemKey,vi)=>itemKey+"|"+vi;
-// ---------- 業主供料：指定工地不能叫某些材料（2026-12 內湖：業主帶管材，閥件・壓接另件・機械接頭不能下單） ----------
-const OWNER_SUPPLY=[{site:/內湖/,what:"閥件、壓接另件、機械接頭",
+// ---------- 業主供料：指定工地不能叫某些材料（2026-12 內湖緯創、龜山微星：業主帶管材，閥件・壓接另件・機械接頭不能下單） ----------
+const OWNER_SUPPLY=[{site:/內湖|微星/,what:"閥件、壓接另件、機械接頭",
   cat:ci=>!!CATALOG[ci]&&(CATALOG[ci].g==="閥類"||/壓接|溝槽|機械接頭|Nice Joint/i.test(CATALOG[ci].n)),
   custom:n=>/閥|凡而|壓接|機械接頭|溝槽/.test(n)&&!/PVC|塑膠/i.test(n)}];
 function ownerRule(site){return OWNER_SUPPLY.find(r=>r.site.test(site||""))||null}
