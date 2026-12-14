@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <title>聖和工程材料控管・電腦版</title>
-<link rel="icon" href="app-icon-192.png">
+<link rel="icon" href="logo-192.png">
 <style>
 /* 電腦版管理介面：網頁本身不放任何資料，登入後才向後台（Google 試算表）拿，後台會檢查是不是管理員。 */
 :root{--side:#2f4059;--side2:#3c4f6b;--sidetx:#dfe6f0;--navon:#dbe6f5;--navontx:#22385a;--hero1:#e3ecf7;--hero2:#f4f7fb;--herotx:#223a5e;--herob:#d9e3f0;
@@ -78,6 +78,8 @@ input.in,select.in,textarea.in{border:1px solid var(--line);border-radius:10px;p
 .tabs2 button.on{border-color:var(--acc);color:var(--acc2);font-weight:700}
 .tabs2 .c{border-radius:99px;padding:0 7px;font-size:11px;margin-left:4px;background:#eef1f5}
 .tw{overflow:auto}
+tr.dayh td{background:var(--accl);font-weight:700;padding-top:10px;border-top:2px solid var(--line)}tr.dayh small{font-weight:400;color:var(--mu);margin-left:10px}
+.dayp{display:inline-flex;gap:4px;align-items:center}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th,td{padding:10px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 th{background:#fafbfc;color:var(--mu);font-weight:500;font-size:12px;white-space:nowrap;position:sticky;top:0}
@@ -157,7 +159,7 @@ setInterval(function(){if(idle())location.href="index.html"},30000);
 touch();
 
 // ---------- 狀態 ----------
-var S={page:"home",orders:[],deleted:[],sites:[],users:null,tables:{},filt:{site:"",who:"",month:"",q:"",tab:"list"},siteTab:"list",vTab:"常用廠商名單",vq:"",vcat:"全部",vDel:false,dlg:null};
+var S={page:"home",orders:[],deleted:[],sites:[],users:null,tables:{},filt:{site:"",who:"",month:"",day:"",q:"",tab:"list"},siteTab:"list",vTab:"常用廠商名單",vq:"",vcat:"全部",vDel:false,dlg:null};
 var NAV=[["工地管理",[["home","首頁儀表板"],["jl","叫料紀錄"],["newjl","手動叫料"],["sum","叫料統計"],["ship","出貨核對"],["cmp","比價下單"],["bill","帳單核對",1],["price","價目表"],["pcmp","查比價"]]],
  ["基本資料",[["sites","工地資料（收貨人）"],["vendor","廠商資料"]]],
  ["系統",[["user","使用者管理"],["phone","切換到手機版"]]]];
@@ -257,20 +259,29 @@ function todo(){
 
 // ---------- 進料管理（全部叫料單） ----------
 function filtered(){
-  var f=S.filt;return S.orders.filter(function(x){var o=O(x);return (!f.site||o.site===f.site)&&(!f.who||x.who===f.who)&&(!f.month||oDate(x).slice(0,7)===f.month)&&(!f.q||JSON.stringify([o.no,o.site,o.contact,o.note,x.who,lines(x).map(function(l){return l.name+l.size})]).indexOf(f.q)>=0)});
+  var f=S.filt;return S.orders.filter(function(x){var o=O(x);return (!f.site||o.site===f.site)&&(!f.who||x.who===f.who)&&(!f.month||oDate(x).slice(0,7)===f.month)&&(!f.day||oDate(x)===f.day)&&(!f.q||JSON.stringify([o.no,o.site,o.contact,o.note,x.who,lines(x).map(function(l){return l.name+l.size})]).indexOf(f.q)>=0)});
 }
-function orderTable(list,short){
-  if(!list.length)return '<div class="empty">沒有叫料單</div>';
+var WK="日一二三四五六";
+function dayLabel(d){if(!d)return "沒有訂貨日";var t=new Date(d+"T00:00:00");return (+d.slice(5,7))+" 月 "+(+d.slice(8))+" 日（"+WK[t.getDay()]+"）"+(d===TODAY?"・今天":"")}
+function orderTable(list,short,byDay){
+  if(!list.length)return '<div class="empty">'+(byDay&&S.filt.day?'這一天沒有叫料單':'沒有叫料單')+'</div>';
   return '<div class="tw"><table><tr><th>單號</th><th>工地</th><th>訂貨日</th><th>交貨日</th>'+(short?'':'<th>公司</th><th>收貨人</th>')+'<th class="n">品項</th><th>叫料人</th>'+(short?'':'<th>到貨</th><th></th>')+'</tr>'+
-   list.map(function(x){var o=O(x);return '<tr class="click" data-open="'+esc(x.id)+'"><td><b>'+esc(o.no||"—")+'</b>'+(o.src==="line"?' <span class="st s-line" title="LINE 助理判讀後自動建立">LINE</span>':'')+(o.adminBy?'<small>'+esc(o.adminBy)+' 改過</small>':'')+'</td><td>'+esc(o.site)+'</td><td>'+esc(oDate(x)||o.orderDate)+'</td><td>'+esc(oDue(x)||o.dueDate)+'</td>'+(short?'':'<td>'+esc(o.company)+'</td><td>'+esc(o.contact)+'<small>'+esc(o.contactTel)+'</small></td>')+'<td class="n">'+lines(x).length+'</td><td>'+esc(x.who)+'</td>'+(short?'':'<td>'+(S.ships?shipChip(shipStatus(x)):"")+'</td><td><button type="button" class="btn sm" data-open="'+esc(x.id)+'">開啟</button></td>')+'</tr>'}).join("")+'</table></div>';
+   list.map(function(x,i){var o=O(x),dh='';if(byDay&&(i===0||oDate(list[i-1])!==oDate(x))){var dd=oDate(x),dn=list.filter(function(y){return oDate(y)===dd});dh='<tr class="dayh"><td colspan="'+(short?6:10)+'">📅 '+esc(dayLabel(dd))+'<small>'+dn.length+' 張・'+dn.reduce(function(a,y){return a+lines(y).length},0)+' 個品項・'+esc(dn.map(function(y){return O(y).site}).filter(uniq).join("、"))+'</small></td></tr>'}return dh+'<tr class="click" data-open="'+esc(x.id)+'"><td><b>'+esc(o.no||"—")+'</b>'+(o.src==="line"?' <span class="st s-line" title="LINE 助理判讀後自動建立">LINE</span>':'')+(o.adminBy?'<small>'+esc(o.adminBy)+' 改過</small>':'')+'</td><td>'+esc(o.site)+'</td><td>'+esc(oDate(x)||o.orderDate)+'</td><td>'+esc(oDue(x)||o.dueDate)+'</td>'+(short?'':'<td>'+esc(o.company)+'</td><td>'+esc(o.contact)+'<small>'+esc(o.contactTel)+'</small></td>')+'<td class="n">'+lines(x).length+'</td><td>'+esc(x.who)+'</td>'+(short?'':'<td>'+(S.ships?shipChip(shipStatus(x)):"")+'</td><td><button type="button" class="btn sm" data-open="'+esc(x.id)+'">開啟</button></td>')+'</tr>'}).join("")+'</table></div>';
 }
 function pJL(){
   var f=S.filt,list=filtered();
   var sites=S.orders.map(function(x){return O(x).site}).filter(uniq).sort(),whos=S.orders.map(function(x){return x.who}).filter(uniq).sort(),months=S.orders.map(function(x){return oDate(x).slice(0,7)}).filter(uniq).sort().reverse();
+  var days=S.orders.filter(function(x){return !f.month||oDate(x).slice(0,7)===f.month}).map(function(x){return oDate(x)}).filter(uniq).sort().reverse();
   var sel=function(id,cur,opts,all){return '<select class="in" id="'+id+'" aria-label="'+all+'"><option value="">'+all+'</option>'+opts.map(function(v){return '<option '+(v===cur?"selected":"")+'>'+esc(v)+'</option>'}).join("")+'</select>'};
   return hero("叫料紀錄","全部叫料單",["共 "+S.orders.length+" 張","目前篩選 "+list.length+" 張","資料來源：試算表「訂單」「明細」"])+'<div class="content"><div class="panel">'+
-  '<div class="f"><input class="in grow" id="fq" value="'+esc(f.q)+'" placeholder="搜尋單號、品名、收貨人、備註…" aria-label="搜尋叫料單">'+sel("fsite",f.site,sites,"全部工地")+sel("fwho",f.who,whos,"全部叫料人")+sel("fmonth",f.month,months,"全部月份")+
-  '<div class="r"><button type="button" class="btn pri" id="impBtn">📥 匯入叫料單</button> <button type="button" class="btn" id="csv">⬇ 匯出 Excel（CSV）</button></div></div>'+orderTable(list)+'</div></div>';
+  '<div class="f"><input class="in grow" id="fq" value="'+esc(f.q)+'" placeholder="搜尋單號、品名、收貨人、備註…" aria-label="搜尋叫料單">'+sel("fsite",f.site,sites,"全部工地")+sel("fwho",f.who,whos,"全部叫料人")+sel("fmonth",f.month,months,"全部月份")+daySel(f.day,days)+
+  '<div class="r"><button type="button" class="btn pri" id="impBtn">📥 匯入叫料單</button> <button type="button" class="btn" id="csv">⬇ 匯出 Excel（CSV）</button></div></div>'+orderTable(list,false,true)+'</div></div>';
+}
+// 日期下拉：每一天後面寫有幾張；旁邊 ◀ ▶ 換前一天／後一天
+function daySel(cur,days){
+  var cnt={};S.orders.forEach(function(x){var d=oDate(x);cnt[d]=(cnt[d]||0)+1});
+  var i=days.indexOf(cur);
+  return '<span class="dayp"><button type="button" class="btn sm" data-dstep="1" title="前一天" aria-label="前一天"'+(cur&&i>=0&&i<days.length-1?'':' disabled')+'>◀</button><select class="in" id="fday" aria-label="日期"><option value="">全部日期（依日期分組）</option>'+days.filter(function(d){return d}).map(function(d){return '<option value="'+d+'"'+(d===cur?' selected':'')+'>'+esc(dayLabel(d))+'　'+cnt[d]+' 張</option>'}).join("")+'</select><button type="button" class="btn sm" data-dstep="-1" title="後一天" aria-label="後一天"'+(cur&&i>0?'':' disabled')+'>▶</button></span>';
 }
 function csv(){
   var rows=[["單號","工地","公司","訂貨日","交貨日","收貨人","電話","叫料人","分類","品名","尺寸","規格","單位","數量","備註"]];
@@ -1302,6 +1313,7 @@ function onDlgClick(e){
 
 // ---------- 頁面上的點擊 ----------
 function onClick(e){
+  var ds=e.target.closest("[data-dstep]");if(ds){var f=S.filt,days=S.orders.filter(function(x){return !f.month||oDate(x).slice(0,7)===f.month}).map(function(x){return oDate(x)}).filter(uniq).sort().reverse(),k=days.indexOf(f.day)+(+ds.dataset.dstep);if(days[k]){f.day=days[k];render()}return}
   if(cmpClick(e))return;
   if(mClick(e))return;
   if(poClick(e))return;
@@ -1342,7 +1354,8 @@ function onChange(e){
   var id=e.target.id;
   if(id==="fsite"){S.filt.site=e.target.value;render()}
   if(id==="fwho"){S.filt.who=e.target.value;render()}
-  if(id==="fmonth"){S.filt.month=e.target.value;render()}
+  if(id==="fmonth"){S.filt.month=e.target.value;if(S.filt.day&&S.filt.day.slice(0,7)!==S.filt.month)S.filt.day="";render()}
+  if(id==="fday"){S.filt.day=e.target.value;render()}
   if(id==="vcat"){S.vcat=e.target.value;render()}
 }
 
