@@ -321,6 +321,25 @@ const ITEMS=[];menuCatalog.forEach((c,ci)=>c.items.forEach(({it,key,src})=>{
   ITEMS.push({key,cat:src||c.source,g:c.g||"其他",ci,it,sizes,min:nums.length?Math.min(...nums):null,max:nums.length?Math.max(...nums):null,
     hay:(c.g+" "+c.n+" "+it.n+" "+it.v.map(v=>v[0]+" "+v[1]).join(" ")).toLowerCase()})}));
 const vKey=(itemKey,vi)=>itemKey+"|"+vi;
+// ---------- 業主供料：指定工地不能叫某些材料（2026-12 內湖緯創、龜山微星：業主帶管材，閥件・壓接另件・機械接頭不能下單） ----------
+const OWNER_SUPPLY=[{site:/內湖|微星/,what:"閥件、壓接另件、機械接頭",
+  cat:ci=>!!CATALOG[ci]&&(CATALOG[ci].g==="閥類"||/壓接|溝槽|機械接頭|Nice Joint/i.test(CATALOG[ci].n)),
+  custom:n=>/閥|凡而|壓接|機械接頭|溝槽/.test(n)&&!/PVC|塑膠/i.test(n)}];
+function ownerRule(site){return OWNER_SUPPLY.find(r=>r.site.test(site||""))||null}
+function draftSite(){const p=P();return (p.draft&&p.draft.project)||p.name}
+function ownerHit(site,ik,name){const r=ownerRule(site);if(!r)return null;
+  if(!ik||ik==="custom"||!/^\d+_/.test(ik))return r.custom(String(name||""))?r:null;
+  return r.cat(+ik.split("_")[0])?r:null}
+function ownerBad(d){const site=d.project||P().name;return (d.lines||[]).filter(l=>ownerHit(site,l.ik,l.name))}
+function ownerDlg(site,names,after){const r=ownerRule(site);if(!r)return;const D=$("#dlg");
+  D.innerHTML=`<div class="sh-h"><h2 style="color:#b91c1c">⚠️ 業主供料，不能叫</h2><button class="sh-x" data-close>✕</button></div>
+  <div class="sh-b" style="font-size:18px;line-height:1.7"><p style="margin:4px 0 10px">「<b>${esc(site)}</b>」的管材由<b>業主提供</b>。<br><b style="color:#b91c1c">${esc(r.what)}</b> 不能在這裡下單。</p>
+  ${names&&names.length?`<ul style="margin:0 0 10px 20px;padding:0;color:#374151">${names.slice(0,12).map(n=>`<li>${esc(n)}</li>`).join("")}${names.length>12?`<li>…等 ${names.length} 項</li>`:""}</ul>`:""}
+  ${after?`<p style="margin:0;color:#b91c1c">${esc(after)}</p>`:""}<p style="margin:6px 0 0;font-size:15px;color:#6b7280">有疑問請先問負責人。</p></div>
+  <div class="sh-f"><button class="btn btn-p" data-close style="font-size:17px;padding:10px 22px">知道了</button></div>`;
+  D.oninput=null;D.onclose=null;D.onclick=e=>{if(e.target.closest("[data-close]"))D.close()};if(!D.open)D.showModal()}
+function ownerStop(d){const bad=ownerBad(d);if(!bad.length)return false;
+  ownerDlg(d.project||P().name,bad.map(l=>materialName(l)+" "+(l.size||"")),"請先在叫料單把紅色標示的品項刪除，才能儲存或匯出。");return true}
  function stockLength(name,variant){
    return /^(鍍鋅|不銹鋼)槽鐵$/.test(name)&&/^[36]M\/支$/.test(variant?.[4]||"")?variant[4]:"";
  }
@@ -433,13 +452,14 @@ function renderList(){
   if(!hits.length){L.innerHTML=`<div class="tempty">找不到符合的品項</div>`+tile(`data-custom`,"#3d5240","✍️","自訂品項","型錄以外","",false);return}
   L.innerHTML=hits.slice(0,300).map(x=>{const n=inCartCount(x.key);
     const sz=x.sizes.length>1?`${x.sizes[0]}~${x.sizes[x.sizes.length-1]}`:x.sizes[0];
-    return tile(`data-k="${x.key}"`,cColor(x.cat+" "+x.it.n,x.g),itemIcon(x.it.n,x.g),x.it.n,(terms.length?short(menuCatalog[x.ci].n)+"・":"")+sz+(isIllustration(x)?" · AI 示意圖":""),n,true,itemImage(x))}).join("")+
+    const own=ownerHit(draftSite(),x.key);return tile(`data-k="${x.key}"`,cColor(x.cat+" "+x.it.n,x.g),itemIcon(x.it.n,x.g),x.it.n,own?"⛔ 業主供料・不能叫":(terms.length?short(menuCatalog[x.ci].n)+"・":"")+sz+(isIllustration(x)?" · AI 示意圖":""),n,true,itemImage(x))}).join("")+
     (hits.length>300?`<div class="tempty">還有 ${hits.length-300} 項，請輸入關鍵字縮小範圍</div>`:"");
 }
 // ---------- item sheet (選規格) ----------
 function findLine(k){return draft().lines.find(l=>l.vk===k)}
 function setQty(x,vi,qty){
   const d=draft();const k=vKey(x.key,vi);let l=findLine(k);qty=Math.max(0,Math.round((+qty||0)*100)/100);
+  if(qty>0&&!l&&ownerHit(d.project||P().name,x.key)){toast("⛔ 業主供料，這項不能叫");return}
   if(qty<=0){if(l)d.lines=d.lines.filter(z=>z!==l)}
   else if(l){l.qty=qty}
   else{const v=x.it.v[vi];const list=isNum(v[2])?v[2]:null;
@@ -499,7 +519,7 @@ function gkDlg(x){
 }
 const DIA_FIRST=new Set(["電鍍六角螺絲(半牙)","電鍍六角螺絲(全牙)","圓頭鑽尾螺絲（鐵）","圓頭鑽尾螺絲（白鐵）","皿頭鑽尾螺絲（鐵）","皿頭鑽尾螺絲（白鐵）","大扁頭鑽尾螺絲（鐵）","大扁頭鑽尾螺絲（白鐵）","六角華司鑽尾螺絲（鐵・五彩）","六角華司鑽尾螺絲（白鐵）","六角華司尖尾螺絲（鐵）","六角華司尖尾螺絲（白鐵）","電鍍馬車螺絲","不鏽鋼馬車螺絲"]);
 function itemDlg(key,initialSpec){
-  const x=ITEMS.find(i=>i.key===key);if(x&&x.it.n==="H型鋼"&&x.g==="H型鋼"){hbDlg(x);return}const specs=[...new Set(x.it.v.map(v=>v[1]))];let spec=initialSpec||null;if(specs.length&&specs.every(z=>/^(無孔|單孔|雙孔)[36]M$/.test(z))){const HOLE_ORD=["無孔","單孔","雙孔"];specs.sort((p,q)=>HOLE_ORD.indexOf(p.slice(0,2))-HOLE_ORD.indexOf(q.slice(0,2))||p.localeCompare(q))}
+  const x=ITEMS.find(i=>i.key===key);if(x&&ownerHit(draftSite(),x.key)){ownerDlg(draftSite(),[x.it.n]);return}if(x&&x.it.n==="H型鋼"&&x.g==="H型鋼"){hbDlg(x);return}const specs=[...new Set(x.it.v.map(v=>v[1]))];let spec=initialSpec||null;if(specs.length&&specs.every(z=>/^(無孔|單孔|雙孔)[36]M$/.test(z))){const HOLE_ORD=["無孔","單孔","雙孔"];specs.sort((p,q)=>HOLE_ORD.indexOf(p.slice(0,2))-HOLE_ORD.indexOf(q.slice(0,2))||p.localeCompare(q))}
   const D=$("#dlg");
   // 先選螺絲徑、再選長度（使用者要求：電鍍六角螺絲(半牙)）
   const DIA_MODE=DIA_FIRST.has(x.it.n)&&x.it.v.every(v=>/×/.test(v[0]));
@@ -513,7 +533,7 @@ function itemDlg(key,initialSpec){
     if(DIA_MODE)return `<div style="font-size:15px;color:#4b5563;margin:4px 0 6px">② ${esc(dia)} 徑・請選長度</div>`+rows.map(({v,vi})=>{const l=findLine(vKey(x.key,vi));const qn=l?l.qty:0;
       return `<div class="vrow ${qn?"in":""}" data-vi="${vi}"><div class="sz"><b>${esc(dia)} × ${esc(v[0].split("×")[1])}</b><small>徑 × 長度</small></div>
       <div class="pp"><small>單位：${esc(unitFor(v[3]))}</small></div>
-      <div class="step"><button data-a="-" aria-label="減少">−</button><input type="number" inputmode="decimal" min="0" value="${qn||""}" placeholder="0"><button data-a="+" aria-label="增加">＋</button></div></div>`}).join("");if(/^預埋螺絲/.test(x.it.n)){const EMB_COL=["紅","藍","黃","綠","白"];const so=[...new Set(x.it.v.map(v=>v[0]))];rows.sort((p,q)=>so.indexOf(p.v[0])-so.indexOf(q.v[0])||EMB_COL.indexOf(p.v[1])-EMB_COL.indexOf(q.v[1]))}if(x.it.n==="鍍鋅角鐵"){const ANGLE_SORT=z=>{const m=z.v[0].match(/^([\d\-\/]+)"\*([\d.]+)mm/);if(!m)return [99,0,""];const [w,f]=m[1].split("-");const inch=f?(+w+eval(f)):eval(w);return [inch,+m[2],z.v[1]]};rows.sort((p,q)=>{const A=ANGLE_SORT(p),B=ANGLE_SORT(q);return A[0]-B[0]||A[1]-B[1]||A[2].localeCompare(B[2])})}
+      <div class="step"><button data-a="-" aria-label="減少">−</button><input type="number" inputmode="decimal" min="0" value="${qn||""}" placeholder="0"><button data-a="+" aria-label="增加">＋</button></div></div>`}).join("");if(/橘紅色管/.test(x.it.n)){const so=[...new Set(x.it.v.map(v=>v[0]))];rows.sort((p,q)=>so.indexOf(p.v[0])-so.indexOf(q.v[0])||p.vi-q.vi)}if(/^預埋螺絲/.test(x.it.n)){const EMB_COL=["紅","藍","黃","綠","白"];const so=[...new Set(x.it.v.map(v=>v[0]))];rows.sort((p,q)=>so.indexOf(p.v[0])-so.indexOf(q.v[0])||EMB_COL.indexOf(p.v[1])-EMB_COL.indexOf(q.v[1]))}if(x.it.n==="鍍鋅角鐵"){const ANGLE_SORT=z=>{const m=z.v[0].match(/^([\d\-\/]+)"\*([\d.]+)mm/);if(!m)return [99,0,""];const [w,f]=m[1].split("-");const inch=f?(+w+eval(f)):eval(w);return [inch,+m[2],z.v[1]]};rows.sort((p,q)=>{const A=ANGLE_SORT(p),B=ANGLE_SORT(q);return A[0]-B[0]||A[1]-B[1]||A[2].localeCompare(B[2])})}
     return rows.map(({v,vi})=>{const l=findLine(vKey(x.key,vi));const qn=l?l.qty:0;
       return `<div class="vrow ${qn?"in":""}" data-vi="${vi}"><div class="sz"><b>${esc(v[0])}</b>${specs.length>1&&spec==null||v[1]?`<small>${esc(v[1])}</small>`:""}${v[4]?`<small>${esc(v[4])}</small>`:""}</div>
       <div class="pp"><small>單位：${esc(unitFor(v[3]))}</small></div>
@@ -523,7 +543,7 @@ function itemDlg(key,initialSpec){
   const _im=x.cat==="PVC另件・清潔口"?"":itemImage(x);
   if(ITEM_REMIND[x.it.n])setTimeout(()=>toast(ITEM_REMIND[x.it.n]),50);
   D.innerHTML=`<div class="sh-h"><h2>${_im?`<img src="${_im}" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:middle;margin-right:6px;border:1px solid #e5e7eb">`:ICON(x.cat)} ${esc(x.it.n)}</h2><small>${esc(menuCatalog[x.ci].n)}${isIllustration(x)?" · AI 示意圖":""}</small>${(ITEM_REMIND[x.it.n])?`<div class="remind" style="margin:8px 0 2px;padding:8px 10px;border-radius:10px;background:#fff3cd;border:1px solid #f0c36d;color:#7a4b00;font-weight:600;font-size:15px">${esc(ITEM_REMIND[x.it.n])}</div>`:""}${x.cat==="PVC另件・清潔口"?`<div id="cleanoutPhotos" style="display:flex;gap:12px">${cleanoutPhotos(spec)}</div>`:""}<button class="sh-x" data-close>✕</button>
-   ${DIA_MODE?`<div style="font-size:15px;font-weight:600;margin:10px 0 4px">① 先選螺絲徑</div><div class="spec-chips" id="diaChips">${diaChips()}</div>`:""}${!DIA_MODE&&specs.length>1&&specs.length<=12?`<div class="spec-chips"><button class="chip on" data-s="__all">全部</button>${specs.map(s=>`<button class="chip" data-s="${esc(s)}">${esc(s||"一般")}</button>`).join("")}</div>`:""}</div>
+   ${DIA_MODE?`<div style="font-size:15px;font-weight:600;margin:10px 0 4px">① 先選螺絲徑</div><div class="spec-chips" id="diaChips">${diaChips()}</div>`:""}${!DIA_MODE&&specs.length>1&&specs.length<=12&&!/橘紅色管/.test(x.it.n)?`<div class="spec-chips"><button class="chip on" data-s="__all">全部</button>${specs.map(s=>`<button class="chip" data-s="${esc(s)}">${esc(s||"一般")}</button>`).join("")}</div>`:""}</div>
    <div class="sh-b" id="shb">${body()}</div>
    <div class="sh-f"><span class="note" style="margin-right:auto;align-self:center" id="shn"></span><button class="btn btn-p" data-close>完成</button></div>`;
   const shn=()=>{$("#shn").textContent=total()?`此品項已選 ${total()} 種規格`:"輸入數量即加入叫料單"};shn();
@@ -648,7 +668,7 @@ function customDlg(){
   <label class="f full">備註<input name="remark" maxlength="60"></label></div></div>
   <div class="sh-f"><button type="button" class="btn" data-close>取消</button><button class="btn btn-p">加入叫料單</button></div></form>`;
   D.onclick=e=>{if(e.target.closest("[data-close]"))D.close()};D.oninput=null;D.onclose=null;
-  $("#cf").onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);
+  $("#cf").onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);if(ownerHit(draftSite(),"custom",f.get("name"))){ownerDlg(draftSite(),[f.get("name").trim()]);return}
     draft().lines.push({id:uid(),vk:"c|"+uid(),ik:"custom",cat:"自訂",name:f.get("name").trim(),size:f.get("size").trim(),spec:f.get("spec").trim(),list:null,priceNote:"",unit:f.get("unit").trim()||"個",qty:+f.get("qty"),price:null,remark:f.get("remark").trim()});
     persist();D.close();updateCart();renderView();toast("已加入自訂品項")};
   D.showModal();
@@ -667,12 +687,13 @@ $("#cbGo").onclick=()=>go("order");
 // ---------- order ----------
 function renderOrder(){
   const d=draft();const v=$("#vOrder");
-  const lines=d.lines.map((l,i)=>`<div class="line" data-id="${l.id}"><div class="no">${i+1}</div>
-    <div class="nm"><b>${esc(materialName(l))} ${esc(l.size)}</b><small>${esc(lineSpec(l))}</small>
+  const _ownSite=d.project||P().name;
+  const lines=d.lines.map((l,i)=>{const own=ownerHit(_ownSite,l.ik,l.name);return `<div class="line" data-id="${l.id}"${own?' style="background:#fef2f2;outline:2px solid #fca5a5;border-radius:10px"':""}><div class="no">${i+1}</div>
+    <div class="nm"><b>${esc(materialName(l))} ${esc(l.size)}</b><small>${esc(lineSpec(l))}</small>${own?`<small style="color:#b91c1c;font-weight:700">⛔ 業主供料，不能叫，請刪除</small>`:""}
       <div class="ctl"><div class="step"><button data-a="-">−</button><input class="qt" type="number" inputmode="decimal" min="0" step="any" value="${l.qty}"><button data-a="+">＋</button></div>
       <span class="note">${esc(l.unit)}</span>
       <input class="rm" maxlength="60" value="${esc(l.remark)}" placeholder="備註"><input class="at" maxlength="30" value="${esc(l.arrTime||"")}" placeholder="到貨狀況" aria-label="到貨狀況"><input class="sv" maxlength="30" value="${esc(l.supplier||"")}" placeholder="交貨廠商" aria-label="交貨廠商"><button class="del">刪除</button></div></div>
-    <div></div></div>`).join("");
+    <div></div></div>`}).join("");
   
   v.innerHTML=`
   <div class="card"><div class="sec">📌 基本資料 <span class="sp"></span><span class="note">${d.no?"單號 "+esc(d.no):"新叫料單"}</span></div>
@@ -725,29 +746,76 @@ function renderOrder(){
     if(t.id==="bCustom")customDlg();
     if(false&&t.id==="bReprice"){const k=+d.discount||1;d.lines.forEach(l=>{if(isNum(l.list))l.price=Math.round(l.list*k*100)/100});persist();renderOrder();toast("已依折數 "+k+" 重算單價")}
     if(t.id==="bClear")confirmDlg("真的要清空嗎？🥺 單子上的材料會全部不見喔～",()=>{d.lines=[];persist();renderOrder();updateCart()});
+    if(t.id==="bNew"&&ownerStop(d))return;
     if(t.id==="bNew")confirmDlg("另開一張新叫料單？目前這張會先存到紀錄。",()=>{saveOrder(true);P().draft=newOrder(P());persist();renderAll();toast("已開新單")});
-    if(t.id==="bSave"){saveOrder();toast("已儲存到紀錄："+d.no)}
+    if(t.id==="bSave"){if(saveOrder()===false)return;toast("已儲存到紀錄："+d.no)}
     if(t.id==="bXls")exportXlsx(d);if(t.id==="bXlsLine")exportXlsx(d,false,true);
     if(t.id==="bPdf")exportPdf(d);
   };
 }
 function genNo(d){const p=P();const ds=(d.orderDate||today()).replace(/-/g,"");const same=p.orders.filter(o=>o.no&&o.no.startsWith("JL"+ds)).length;return "JL"+ds+"-"+String(same+1).padStart(2,"0")}
-function saveOrder(silent){const p=P();const d=draft();if(!d.lines.length&&silent)return;if(!d.no)d.no=genNo(d);d.saved=Date.now();
+function saveOrder(silent){const p=P();const d=draft();if(ownerBad(d).length){if(!silent){ownerStop(d);return false}const bad=new Set(ownerBad(d));d.lines=d.lines.filter(l=>!bad.has(l))}if(!d.lines.length&&silent)return;if(!d.no)d.no=genNo(d);d.saved=Date.now();
   const copy=JSON.parse(JSON.stringify(d));const i=p.orders.findIndex(o=>o.id===d.id);if(i>=0)p.orders[i]=copy;else p.orders.unshift(copy);persist();renderOrder()}
 
 // ---------- history ----------
+// 「紀錄」：依訂貨日一天一天列出叫料單。
+// 資料＝這支手機存的單＋雲端試算表的單（管理員看得到全部人的，含 LINE 助理建的單），同一張單只列一次。
+let histDay="",histSite="all",histOpen=new Set(),cloud=null,cloudAt=0,cloudErr="",cloudBusy=false;
+const WKD="日一二三四五六";
+const normDay=s=>{const m=String(s||"").match(/(\d{2,4})\D(\d{1,2})\D(\d{1,2})/);if(!m)return "";let y=+m[1];if(y<1000)y+=1911;return y+"-"+("0"+m[2]).slice(-2)+"-"+("0"+m[3]).slice(-2)};
+const dayName=d=>{if(!d)return "沒有訂貨日";const t=new Date(d+"T00:00:00");return (+d.slice(5,7))+"月"+(+d.slice(8))+"日（"+WKD[t.getDay()]+"）"+(d===today()?"・今天":"")};
+function loadCloud(force){
+  if(cloudBusy||!window.jiaoliaoCloudOrders)return;
+  if(!force&&cloud&&Date.now()-cloudAt<60000)return;
+  cloudBusy=true;cloudErr="";
+  window.jiaoliaoCloudOrders().then(list=>{cloud=list;cloudAt=Date.now()}).catch(e=>{cloudErr=String(e&&e.message||e||"讀取失敗")})
+    .then(()=>{cloudBusy=false;if(view==="hist")renderHist()});
+}
+function histRows(){
+  const me=window.jiaoliaoWho?window.jiaoliaoWho():"",byId=new Map();
+  S.projects.forEach(p=>(p.orders||[]).forEach(o=>byId.set(o.id,{id:o.id,no:o.no,site:o.project||p.name,who:me||"這支手機",date:normDay(o.orderDate),due:o.dueDate,lines:o.lines||[],line:false,local:o,p})));
+  (cloud||[]).forEach(x=>{const o=x.o,r=byId.get(x.id);if(r){if(x.who)r.who=x.who;return}
+    byId.set(x.id,{id:x.id,no:o.no,site:o.site||"",who:x.who,date:normDay(o.orderDate),due:o.dueDate,lines:o.lines||[],line:o.src==="line"||x.who==="LINE助理",local:null})});
+  return [...byId.values()].sort((a,b)=>(b.date+(b.no||"")).localeCompare(a.date+(a.no||"")));
+}
 function renderHist(){
-  const p=P();const v=$("#vHist");
+  const p=P();const v=$("#vHist");loadCloud(false);
   const months=[...new Set(p.orders.map(o=>monthOf(o.orderDate)))].sort().reverse();
-  v.innerHTML=`${months.length?`<div class="card"><div class="sec">📊 匯出總表（Excel）</div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+  const all=histRows().filter(r=>histSite==="all"||r.site===p.name);
+  const cnt={};all.forEach(r=>cnt[r.date]=(cnt[r.date]||0)+1);
+  const days=Object.keys(cnt).filter(Boolean).sort().reverse();
+  if(histDay&&!cnt[histDay]&&histDay!==today())histDay="";
+  const list=histDay?all.filter(r=>r.date===histDay):all;
+  const di=days.indexOf(histDay);
+  const st=cloudBusy?"☁ 讀取雲端紀錄中…":cloudErr?"☁ 雲端紀錄讀不到（"+cloudErr+"），先列出這支手機存的單":cloud?"☁ 已含雲端紀錄（"+new Date(cloudAt).toTimeString().slice(0,5)+"）":"";
+  let html="",last=null;
+  list.forEach(r=>{
+    if(r.date!==last){last=r.date;const dn=list.filter(z=>z.date===r.date);
+      html+=`<div class="dayh">📅 ${esc(dayName(r.date))}<small>${dn.length} 張・${dn.reduce((a,z)=>a+z.lines.length,0)} 個品項</small></div>`}
+    const o=r.local,open=histOpen.has(r.id);
+    html+=`<div class="hist" data-id="${esc(r.id)}"><div class="tx"><b>${esc(r.no||"—")}</b>${r.line?`<span class="tag">LINE</span>`:""}${o&&o.exported?`<span class="tag">已匯出</span>`:""}${o&&o.arrival?`<span class="tag" style="background:#fff7ed;border-color:#fed7aa;color:#c2410c">${esc(o.arrival)}</span>`:""}<small>${esc(r.site)}・${esc(r.who)}・交貨 ${esc(r.due||"—")}・${r.lines.length} 項</small></div>
+   <button class="btn" data-a="items">${open?"收起明細":"看明細"}</button>${o&&r.p===p?`<button class="btn" data-a="open">開啟</button><button class="btn" data-a="copy">複製</button><button class="btn" data-a="xls">Excel</button><button class="btn" data-a="pdf">PDF</button><button class="btn btn-d" data-a="del">✕</button>`:""}
+   ${open?`<table class="sum hitems"><thead><tr><th>品名</th><th>尺寸／規格</th><th>數量</th></tr></thead><tbody>${r.lines.map(l=>`<tr><td>${esc((l.brand?l.brand+" ":"")+(l.name||""))}${l.remark?`<small>${esc(l.remark)}</small>`:""}</td><td>${esc([l.size,l.spec].filter(Boolean).join(" "))}</td><td>${esc(l.qty)} ${esc(l.unit||"")}</td></tr>`).join("")||`<tr><td colspan="3">沒有品項</td></tr>`}</tbody></table>`:""}</div>`;
+  });
+  v.innerHTML=`<div class="card"><div class="sec">🗓 每天的叫料紀錄</div>
+   <div class="hbar"><select id="hSite" class="sel" style="flex:1 1 100%" aria-label="工地"><option value="all"${histSite==="all"?" selected":""}>全部工地</option><option value="cur"${histSite==="cur"?" selected":""}>只看 ${esc(p.name)}</option></select>
+   <button class="btn" data-h="prev" aria-label="前一天"${histDay&&di>=0&&di<days.length-1?"":" disabled"}>◀</button><select id="hDay" class="sel" aria-label="日期"><option value="">全部日期</option>${days.map(d=>`<option value="${d}"${d===histDay?" selected":""}>${esc(dayName(d))}　${cnt[d]} 張</option>`).join("")}</select><button class="btn" data-h="next" aria-label="後一天"${histDay&&di>0?"":" disabled"}>▶</button>
+   <button class="btn" data-h="reload" aria-label="重新讀取">⟳</button></div>
+   ${st?`<p class="note" style="margin:6px 0 0">${esc(st)}</p>`:""}
+   ${html||`<div class="empty">${histDay?"這一天沒有叫料單":"還沒有紀錄。在「叫料單」按「💾 儲存到紀錄」或匯出 Excel 會自動存檔。"}</div>`}</div>
+  ${months.length?`<div class="card"><div class="sec">📊 匯出總表（Excel）</div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
    <select id="sumMonth" class="sel" style="max-width:none">${months.map(m=>`<option value="${m}">${+m.slice(0,4)-1911}年${+m.slice(5)}月</option>`).join("")}</select>
    <button class="btn btn-p" id="bMonth">⬇ 匯出${esc(p.name)}當月總表</button></div>
-   <p class="note" style="margin:6px 0 0">一個檔案內含「總表」（當月所有叫料單合併，含下單日期、下單廠商、到貨狀況）＋每張叫料單的出貨單分頁。</p></div>`:""}
-  <div class="card"><div class="sec">🗂 ${esc(p.name)} 的叫料紀錄（${p.orders.length}）</div>
-  ${p.orders.length?p.orders.map(o=>{return `<div class="hist" data-id="${o.id}"><div class="tx"><b>${esc(o.no)}</b>${o.exported?`<span class="tag">已匯出</span>`:""}${o.arrival?`<span class="tag" style="background:#fff7ed;border-color:#fed7aa;color:#c2410c">${esc(o.arrival)}</span>`:""}<small>訂貨 ${esc(o.orderDate)}・交貨 ${esc(o.dueDate)}・${o.lines.length} 項</small></div>
-   <button class="btn" data-a="open">開啟</button><button class="btn" data-a="copy">複製</button><button class="btn" data-a="xls">Excel</button><button class="btn" data-a="pdf">PDF</button><button class="btn btn-d" data-a="del">✕</button></div>`}).join(""):`<div class="empty">還沒有紀錄。在「叫料單」按「💾 儲存到紀錄」或匯出 Excel 會自動存檔。</div>`}</div>`;
+   <p class="note" style="margin:6px 0 0">一個檔案內含「總表」（當月所有叫料單合併，含下單日期、下單廠商、到貨狀況）＋每張叫料單的出貨單分頁。</p></div>`:""}`;
   const bm=$("#bMonth");if(bm)bm.onclick=()=>exportMonth($("#sumMonth").value);
-  v.onclick=e=>{const b=e.target.closest("[data-a]");if(!b)return;const o=p.orders.find(z=>z.id===b.closest(".hist").dataset.id);
+  $("#hSite").onchange=e=>{histSite=e.target.value;histDay="";renderHist()};
+  $("#hDay").onchange=e=>{histDay=e.target.value;renderHist()};
+  v.onclick=e=>{
+    const h=e.target.closest("[data-h]");
+    if(h){if(h.dataset.h==="reload"){loadCloud(true);renderHist();return}const k=days.indexOf(histDay)+(h.dataset.h==="prev"?1:-1);if(days[k]){histDay=days[k];renderHist()}return}
+    const b=e.target.closest("[data-a]");if(!b)return;const id=b.closest(".hist").dataset.id;
+    if(b.dataset.a==="items"){histOpen.has(id)?histOpen.delete(id):histOpen.add(id);renderHist();return}
+    const o=p.orders.find(z=>z.id===id);if(!o)return;
     if(b.dataset.a==="open"){if(draft().lines.length&&draft().id!==o.id)saveOrder(true);p.draft=JSON.parse(JSON.stringify(o));persist();go("order")}
     if(b.dataset.a==="copy"){if(draft().lines.length)saveOrder(true);const n=JSON.parse(JSON.stringify(o));n.id=uid();n.no="";n.exported=false;n.orderDate=today();n.dueDate=addDays(today(),1);n.lines.forEach(l=>l.id=uid());p.draft=n;persist();go("order");toast("已複製成新叫料單")}
     if(b.dataset.a==="xls")exportXlsx(o,true);
@@ -1044,6 +1112,7 @@ async function exportWorkbook(p,month,extra,share,single){
 async function exportXlsx(d,fromHist,share){
   if(typeof ExcelJS==="undefined"){toast("Excel 元件載入失敗");return}
   if(!d.lines.length){toast("還沒有材料");return}
+  if(!fromHist&&ownerStop(d))return;
   if(!fromHist&&!d.no)d.no=genNo(d);
   try{
     const p=S.projects.find(x=>x.orders.some(o=>o.id===d.id))||P();
@@ -1107,6 +1176,7 @@ const PRINT_CSS=`.pg{width:794px;height:1122px;background:#fff;color:#000;box-si
 let pvDoc=null,pvHist=false,pvFile=null;
 function previewPdf(d,fromHist){
   if(!d.lines.length){toast("還沒有材料");return}
+  if(!fromHist&&ownerStop(d))return;
   if(!fromHist&&!d.no){d.no=genNo(d);persist()}
   pvDoc=JSON.parse(JSON.stringify(d));pvHist=!!fromHist;pvFile=null;
   const D=$("#pv");const pages=buildPages(d);
