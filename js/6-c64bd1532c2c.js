@@ -257,6 +257,17 @@
     return before!==after;
   }
   window.jiaoliaoSyncPull=pull;
+  // 「紀錄」頁用：從試算表拿叫料單（管理員拿全部人的，含 LINE 助理建的單；一般帳號只拿得到自己被管理員改過的單）
+  window.jiaoliaoCloudOrders=function(){
+    if(!ready())return Promise.reject(new Error("尚未登入雲端同步"));
+    if(!navigator.onLine)return Promise.reject(new Error("目前沒有網路"));
+    return post({action:"pull",all:true}).then(function(j){
+      if(!j||!j.ok)throw new Error(j&&j.error||"讀取失敗");
+      var dead={};(j.deleted||[]).forEach(function(d){dead[d.id]=1});
+      return (j.orders||[]).filter(function(x){return x&&x.order&&!dead[x.id]}).map(function(x){return{id:x.id,who:x.who||"",o:x.order}});
+    });
+  };
+  window.jiaoliaoWho=function(){return cfg().who};
   setInterval(function(){if(document.visibilityState==="visible")pull()},180000);
   document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")pull()});
 
