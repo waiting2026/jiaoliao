@@ -736,18 +736,64 @@ function saveOrder(silent){const p=P();const d=draft();if(!d.lines.length&&silen
   const copy=JSON.parse(JSON.stringify(d));const i=p.orders.findIndex(o=>o.id===d.id);if(i>=0)p.orders[i]=copy;else p.orders.unshift(copy);persist();renderOrder()}
 
 // ---------- history ----------
+// 「紀錄」：依訂貨日一天一天列出叫料單。
+// 資料＝這支手機存的單＋雲端試算表的單（管理員看得到全部人的，含 LINE 助理建的單），同一張單只列一次。
+let histDay="",histSite="all",histOpen=new Set(),cloud=null,cloudAt=0,cloudErr="",cloudBusy=false;
+const WKD="日一二三四五六";
+const normDay=s=>{const m=String(s||"").match(/(\d{2,4})\D(\d{1,2})\D(\d{1,2})/);if(!m)return "";let y=+m[1];if(y<1000)y+=1911;return y+"-"+("0"+m[2]).slice(-2)+"-"+("0"+m[3]).slice(-2)};
+const dayName=d=>{if(!d)return "沒有訂貨日";const t=new Date(d+"T00:00:00");return (+d.slice(5,7))+"月"+(+d.slice(8))+"日（"+WKD[t.getDay()]+"）"+(d===today()?"・今天":"")};
+function loadCloud(force){
+  if(cloudBusy||!window.jiaoliaoCloudOrders)return;
+  if(!force&&cloud&&Date.now()-cloudAt<60000)return;
+  cloudBusy=true;cloudErr="";
+  window.jiaoliaoCloudOrders().then(list=>{cloud=list;cloudAt=Date.now()}).catch(e=>{cloudErr=String(e&&e.message||e||"讀取失敗")})
+    .then(()=>{cloudBusy=false;if(view==="hist")renderHist()});
+}
+function histRows(){
+  const me=window.jiaoliaoWho?window.jiaoliaoWho():"",byId=new Map();
+  S.projects.forEach(p=>(p.orders||[]).forEach(o=>byId.set(o.id,{id:o.id,no:o.no,site:o.project||p.name,who:me||"這支手機",date:normDay(o.orderDate),due:o.dueDate,lines:o.lines||[],line:false,local:o,p})));
+  (cloud||[]).forEach(x=>{const o=x.o,r=byId.get(x.id);if(r){if(x.who)r.who=x.who;return}
+    byId.set(x.id,{id:x.id,no:o.no,site:o.site||"",who:x.who,date:normDay(o.orderDate),due:o.dueDate,lines:o.lines||[],line:o.src==="line"||x.who==="LINE助理",local:null})});
+  return [...byId.values()].sort((a,b)=>(b.date+(b.no||"")).localeCompare(a.date+(a.no||"")));
+}
 function renderHist(){
-  const p=P();const v=$("#vHist");
+  const p=P();const v=$("#vHist");loadCloud(false);
   const months=[...new Set(p.orders.map(o=>monthOf(o.orderDate)))].sort().reverse();
-  v.innerHTML=`${months.length?`<div class="card"><div class="sec">📊 匯出總表（Excel）</div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+  const all=histRows().filter(r=>histSite==="all"||r.site===p.name);
+  const cnt={};all.forEach(r=>cnt[r.date]=(cnt[r.date]||0)+1);
+  const days=Object.keys(cnt).filter(Boolean).sort().reverse();
+  if(histDay&&!cnt[histDay]&&histDay!==today())histDay="";
+  const list=histDay?all.filter(r=>r.date===histDay):all;
+  const di=days.indexOf(histDay);
+  const st=cloudBusy?"☁ 讀取雲端紀錄中…":cloudErr?"☁ 雲端紀錄讀不到（"+cloudErr+"），先列出這支手機存的單":cloud?"☁ 已含雲端紀錄（"+new Date(cloudAt).toTimeString().slice(0,5)+"）":"";
+  let html="",last=null;
+  list.forEach(r=>{
+    if(r.date!==last){last=r.date;const dn=list.filter(z=>z.date===r.date);
+      html+=`<div class="dayh">📅 ${esc(dayName(r.date))}<small>${dn.length} 張・${dn.reduce((a,z)=>a+z.lines.length,0)} 個品項</small></div>`}
+    const o=r.local,open=histOpen.has(r.id);
+    html+=`<div class="hist" data-id="${esc(r.id)}"><div class="tx"><b>${esc(r.no||"—")}</b>${r.line?`<span class="tag">LINE</span>`:""}${o&&o.exported?`<span class="tag">已匯出</span>`:""}${o&&o.arrival?`<span class="tag" style="background:#fff7ed;border-color:#fed7aa;color:#c2410c">${esc(o.arrival)}</span>`:""}<small>${esc(r.site)}・${esc(r.who)}・交貨 ${esc(r.due||"—")}・${r.lines.length} 項</small></div>
+   <button class="btn" data-a="items">${open?"收起明細":"看明細"}</button>${o&&r.p===p?`<button class="btn" data-a="open">開啟</button><button class="btn" data-a="copy">複製</button><button class="btn" data-a="xls">Excel</button><button class="btn" data-a="pdf">PDF</button><button class="btn btn-d" data-a="del">✕</button>`:""}
+   ${open?`<table class="sum hitems"><thead><tr><th>品名</th><th>尺寸／規格</th><th>數量</th></tr></thead><tbody>${r.lines.map(l=>`<tr><td>${esc((l.brand?l.brand+" ":"")+(l.name||""))}${l.remark?`<small>${esc(l.remark)}</small>`:""}</td><td>${esc([l.size,l.spec].filter(Boolean).join(" "))}</td><td>${esc(l.qty)} ${esc(l.unit||"")}</td></tr>`).join("")||`<tr><td colspan="3">沒有品項</td></tr>`}</tbody></table>`:""}</div>`;
+  });
+  v.innerHTML=`<div class="card"><div class="sec">🗓 每天的叫料紀錄</div>
+   <div class="hbar"><select id="hSite" class="sel" style="flex:1 1 100%" aria-label="工地"><option value="all"${histSite==="all"?" selected":""}>全部工地</option><option value="cur"${histSite==="cur"?" selected":""}>只看 ${esc(p.name)}</option></select>
+   <button class="btn" data-h="prev" aria-label="前一天"${histDay&&di>=0&&di<days.length-1?"":" disabled"}>◀</button><select id="hDay" class="sel" aria-label="日期"><option value="">全部日期</option>${days.map(d=>`<option value="${d}"${d===histDay?" selected":""}>${esc(dayName(d))}　${cnt[d]} 張</option>`).join("")}</select><button class="btn" data-h="next" aria-label="後一天"${histDay&&di>0?"":" disabled"}>▶</button>
+   <button class="btn" data-h="reload" aria-label="重新讀取">⟳</button></div>
+   ${st?`<p class="note" style="margin:6px 0 0">${esc(st)}</p>`:""}
+   ${html||`<div class="empty">${histDay?"這一天沒有叫料單":"還沒有紀錄。在「叫料單」按「💾 儲存到紀錄」或匯出 Excel 會自動存檔。"}</div>`}</div>
+  ${months.length?`<div class="card"><div class="sec">📊 匯出總表（Excel）</div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
    <select id="sumMonth" class="sel" style="max-width:none">${months.map(m=>`<option value="${m}">${+m.slice(0,4)-1911}年${+m.slice(5)}月</option>`).join("")}</select>
    <button class="btn btn-p" id="bMonth">⬇ 匯出${esc(p.name)}當月總表</button></div>
-   <p class="note" style="margin:6px 0 0">一個檔案內含「總表」（當月所有叫料單合併，含下單日期、下單廠商、到貨狀況）＋每張叫料單的出貨單分頁。</p></div>`:""}
-  <div class="card"><div class="sec">🗂 ${esc(p.name)} 的叫料紀錄（${p.orders.length}）</div>
-  ${p.orders.length?p.orders.map(o=>{return `<div class="hist" data-id="${o.id}"><div class="tx"><b>${esc(o.no)}</b>${o.exported?`<span class="tag">已匯出</span>`:""}${o.arrival?`<span class="tag" style="background:#fff7ed;border-color:#fed7aa;color:#c2410c">${esc(o.arrival)}</span>`:""}<small>訂貨 ${esc(o.orderDate)}・交貨 ${esc(o.dueDate)}・${o.lines.length} 項</small></div>
-   <button class="btn" data-a="open">開啟</button><button class="btn" data-a="copy">複製</button><button class="btn" data-a="xls">Excel</button><button class="btn" data-a="pdf">PDF</button><button class="btn btn-d" data-a="del">✕</button></div>`}).join(""):`<div class="empty">還沒有紀錄。在「叫料單」按「💾 儲存到紀錄」或匯出 Excel 會自動存檔。</div>`}</div>`;
+   <p class="note" style="margin:6px 0 0">一個檔案內含「總表」（當月所有叫料單合併，含下單日期、下單廠商、到貨狀況）＋每張叫料單的出貨單分頁。</p></div>`:""}`;
   const bm=$("#bMonth");if(bm)bm.onclick=()=>exportMonth($("#sumMonth").value);
-  v.onclick=e=>{const b=e.target.closest("[data-a]");if(!b)return;const o=p.orders.find(z=>z.id===b.closest(".hist").dataset.id);
+  $("#hSite").onchange=e=>{histSite=e.target.value;histDay="";renderHist()};
+  $("#hDay").onchange=e=>{histDay=e.target.value;renderHist()};
+  v.onclick=e=>{
+    const h=e.target.closest("[data-h]");
+    if(h){if(h.dataset.h==="reload"){loadCloud(true);renderHist();return}const k=days.indexOf(histDay)+(h.dataset.h==="prev"?1:-1);if(days[k]){histDay=days[k];renderHist()}return}
+    const b=e.target.closest("[data-a]");if(!b)return;const id=b.closest(".hist").dataset.id;
+    if(b.dataset.a==="items"){histOpen.has(id)?histOpen.delete(id):histOpen.add(id);renderHist();return}
+    const o=p.orders.find(z=>z.id===id);if(!o)return;
     if(b.dataset.a==="open"){if(draft().lines.length&&draft().id!==o.id)saveOrder(true);p.draft=JSON.parse(JSON.stringify(o));persist();go("order")}
     if(b.dataset.a==="copy"){if(draft().lines.length)saveOrder(true);const n=JSON.parse(JSON.stringify(o));n.id=uid();n.no="";n.exported=false;n.orderDate=today();n.dueDate=addDays(today(),1);n.lines.forEach(l=>l.id=uid());p.draft=n;persist();go("order");toast("已複製成新叫料單")}
     if(b.dataset.a==="xls")exportXlsx(o,true);
