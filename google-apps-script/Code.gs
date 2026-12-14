@@ -713,7 +713,7 @@ function clearRows_(sh, n) {
 // ---------- 電腦版：廠商名單、案場採購紀錄 ----------
 // 把「常用廠商名單_整理版.xlsx」用「檔案 → 匯入 → 插入新工作表」匯進這份試算表，就會有這兩個分頁。
 // 第一列是標題；程式會自動在最後補「聯絡人」「電話」「刪除（打勾）」欄。刪除＝打勾，可以恢復。
-var TABLES = { "常用廠商名單": ["聯絡人", "電話"], "案場採購紀錄": [] };
+var TABLES = { "常用廠商名單": ["聯絡人", "電話", "不送貨地區"], "案場採購紀錄": [] };
 var DEL_COL = "刪除（打勾）";
 function tableSheet_(name) {
   if (!Object.prototype.hasOwnProperty.call(TABLES, name)) return { error: "沒有這個分頁" };
