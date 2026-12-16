@@ -213,6 +213,11 @@ function doPost(e) {
     }
     // LINE 助理來拿「管理員在電腦版修正過的 LINE 單」，拿去檢討辨識哪裡錯
     if (body && body.action === "lineFixes") return json_(lineFixes_(body));
+    // LINE 助理送來的簽收單（判讀好的出貨單＋照片）：歸檔並放進對到的叫料單的出貨核對
+    if (body && body.action === "lineShip") {
+      lock.waitLock(25000);
+      return json_(lineShip_(body));
+    }
     var who = String((body && body.who) || "").trim();
     var auth = checkUser_(who, (body && body.code) || "");
     if (!auth.ok) return json_({ ok: false, error: auth.error });
@@ -250,6 +255,10 @@ function doPost(e) {
     }
     if (/^ship/.test(String(body.action))) {
       if (!auth.admin) return json_({ ok: false, error: "只有管理員可以做出貨核對" });
+      if (/^shipRcpt/.test(String(body.action))) {
+        if (body.action === "shipRcptLink") lock.waitLock(25000);
+        return json_(shipRcpt_(body));
+      }
       if (body.action !== "shipList" && body.action !== "shipImg" && body.action !== "shipAlias") lock.waitLock(25000);
       return json_(ship_(body, who));
     }
@@ -936,6 +945,228 @@ function authShip() {
   DriveApp.getRootFolder();
   UrlFetchApp.fetch("https://www.googleapis.com/drive/v3/about?fields=user", { headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
   shipSheet_();
+}
+
+// ---------- LINE 助理：簽收單（送貨單）照片判讀後，自動放進「出貨核對」 ----------
+// LINE 助理用 Gemini 讀完簽收單後 POST：
+//   { "action":"lineShip", "key":"<LINE_KEY>", "msgId":"LINE 照片的雲端檔案ID（重送＝更新）", "from":"傳送人／群組",
+//     "siteHint":"LINE 群組對照表的工程名稱", "model":"辨識模型", "photo":{ "mime":"image/jpeg", "data":"<base64>" },
+//     "slip":{ "vendor":"廠商", "no":"出貨單號", "date":"2026-12-15", "site":"單上的工地", "address":"送貨地址",
+//              "signer":"簽收人", "signed":true, "note":"單上的備註", "items":[{ "name":"品名規格", "qty":10, "unit":"支" }] } }
+//   加 "del":true＝刪掉這張（LINE 打「不是簽收單」）。
+// 1) 照片存到雲端「叫料小幫手_出貨照片／工地／月份」（和電腦版出貨核對上傳的照片同一個地方）
+// 2) 用工地、日期、品項找最像的叫料單；對到就把照片和出貨單明細放進那張單的「出貨核對」，狀態標「簽收單待確認」
+//    （到貨數量要管理員打開那張單確認、按「儲存核對結果」才算數）
+// 3) 每張簽收單都記在「簽收單」分頁；電腦版「出貨核對 → LINE 簽收單」看得到，沒對到或對錯的可以手動改
+var SH_RCPT = "簽收單";
+var RCPT_HEAD = ["編號", "收到時間", "傳送人／群組", "工地", "廠商", "出貨單號", "出貨日期", "簽收人", "有簽名", "品項", "照片（檔案ID）", "照片連結", "叫料單ID", "叫料單號", "對應方式", "辨識模型", "備註", "明細（程式用）"];
+var RCPT_WAIT = "簽收單待確認";
+function rcptSheet_() {
+  var sh = ensureSheet_(book_(), SH_RCPT, RCPT_HEAD);
+  if (sh.getFrozenRows() < 1) sh.setFrozenRows(1);
+  return sh;
+}
+function rcptRows_(sh) {
+  var n = sh.getLastRow() - 1;
+  return n > 0 ? sh.getRange(2, 1, n, RCPT_HEAD.length).getValues() : [];
+}
+function rcptFind_(sh, id) {
+  var rows = rcptRows_(sh);
+  for (var i = 0; i < rows.length; i++) if (String(rows[i][0]) === String(id)) return { row: i + 2, r: rows[i] };
+  return null;
+}
+function rcptRec_(r) {
+  var items = [];
+  try { items = JSON.parse(r[17] || "[]"); } catch (e) {}
+  var fmt = function (v) { return v instanceof Date ? Utilities.formatDate(v, "Asia/Taipei", "yyyy-MM-dd HH:mm") : String(v || ""); };
+  return { id: String(r[0]), at: fmt(r[1]), from: String(r[2]), site: String(r[3]), vendor: String(r[4]), no: String(r[5]),
+    date: fmt(r[6]).slice(0, 10), signer: String(r[7]), signed: String(r[8]), fileId: String(r[10]), url: String(r[11]),
+    orderId: String(r[12]), orderNo: String(r[13]), how: String(r[14]), model: String(r[15]), note: String(r[16]), items: items };
+}
+function rcptWrite_(sh, f, rec) {
+  var r = [rec.id, rec.at, rec.from, rec.site, rec.vendor, rec.no, rec.date, rec.signer, rec.signed,
+    (rec.items || []).map(function (it) { return it.name + (it.qty !== "" && it.qty != null ? " " + it.qty + (it.unit || "") : ""); }).join("\n").slice(0, 45000),
+    rec.fileId, rec.url, rec.orderId, rec.orderNo, rec.how, rec.model, rec.note, JSON.stringify(rec.items || []).slice(0, 45000)];
+  var row = f ? f.row : sh.getLastRow() + 1;
+  sh.getRange(row, 1, 1, RCPT_HEAD.length).setNumberFormat("@").setValues([r.map(String)]);
+}
+// ---- 比對：品名只比中文字＋數字（尺寸），寫法不同也對得到 ----
+var RC_FRAC = { "½": "1/2", "¼": "1/4", "¾": "3/4", "⅛": "1/8", "⅜": "3/8", "⅝": "5/8", "⅞": "7/8" };
+function rcNorm_(s) {
+  return String(s || "").replace(/(\d)?\s*([½¼¾⅛⅜⅝⅞])/g, function (m, d, f) { return (d ? d + "-" : "") + RC_FRAC[f]; })
+    .replace(/[！-～]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/[″”〃]/g, '"').replace(/[×*]/g, "x").toLowerCase();
+}
+function rcNums_(s) {
+  s = rcNorm_(s).replace(/(\d+(?:\.\d+)?)\s*分/g, function (m, n) { return String(+(n / 8).toFixed(3)) + '"'; });
+  var out = {}, re = /(\d+)\s*-\s*(\d+)\/(\d+)|(\d+)\/(\d+)|(\d+(?:\.\d+)?)/g, m;
+  while ((m = re.exec(s))) { var v = m[1] ? (+m[1] + m[2] / m[3]) : m[4] ? (m[4] / m[5]) : +m[6]; if (v > 0) out[String(+v.toFixed(3))] = 1; }
+  return Object.keys(out);
+}
+function rcCjk_(s) {
+  return rcNorm_(s).replace(/電鍍鋅|熱浸鋅/g, "鍍鋅").replace(/白鐵|不鏽鋼/g, "不銹鋼").replace(/膨脹螺絲|膨脹螺栓/g, "壁虎")
+    .replace(/南亞|大洋|紅泥|橘色|桔色|灰色|桔厚|灰厚|桔薄|灰薄|鍍鋅|接頭|\(?厚的\)?/g, "").replace(/[^一-鿿]/g, "");
+}
+function rcDice_(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (a.length === 1 || b.length === 1) return (a.indexOf(b) >= 0 || b.indexOf(a) >= 0) ? 0.6 : 0;
+  var A = {}, n = 0, ta = 0, tb = 0, i, g;
+  for (i = 0; i < a.length - 1; i++) { g = a.substr(i, 2); A[g] = (A[g] || 0) + 1; ta++; }
+  for (i = 0; i < b.length - 1; i++) { g = b.substr(i, 2); tb++; if (A[g]) { A[g]--; n++; } }
+  return ta + tb ? 2 * n / (ta + tb) : 0;
+}
+function rcLineText_(l) { return [l.brand || "", l.name || "", l.size == null ? "" : String(l.size), l.spec || ""].join(" ").replace(/\s+/g, " ").trim(); }
+function rcItemSim_(raw, l, alias) {
+  var full = rcLineText_(l), k = rcNorm_(raw).replace(/\s+/g, "");
+  if (alias && alias[k] && alias[k][rcNorm_(full).replace(/\s+/g, "")]) return 1;
+  var t = rcDice_(rcCjk_(raw), rcCjk_(full)), A = rcNums_(raw), B = rcNums_(full);
+  var inter = B.filter(function (v) { return A.indexOf(v) >= 0; }).length;
+  var num = A.length || B.length ? inter / Math.max(A.length, B.length, 1) : 0.5;
+  return 0.6 * t + 0.4 * num;
+}
+function rcSiteOk_(orderSite, hints) {
+  var s = String(orderSite || "").replace(/\s+/g, "");
+  if (!s) return false;
+  return hints.some(function (h) { h = String(h || "").replace(/\s+/g, ""); return h && (h === s || h.indexOf(s) >= 0 || (h.length >= 2 && s.indexOf(h) >= 0)); });
+}
+function rcDays_(a, b) { var x = Date.parse(a), y = Date.parse(b); return isFinite(x) && isFinite(y) ? (x - y) / 86400000 : null; }
+// 回傳 { best:{id,no,site,dueDate,score,frac}, list:[前三名] }
+function rcptMatch_(slip, siteHint) {
+  var ss = book_(), items = (slip.items || []).filter(function (it) { return it.name; });
+  var day = lnDate_(slip.date) || Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd");
+  var done = {}, sh = ss.getSheetByName(SH_SHIP);
+  if (sh) shipRows_(sh).forEach(function (r) { if (String(r[3]) === "已到齊") done[String(r[0])] = 1; });
+  var alias = {};
+  try { shipAliasList_().forEach(function (a) { if (a.off) return; var k = rcNorm_(a.raw).replace(/\s+/g, ""); (alias[k] = alias[k] || {})[rcNorm_(a.std).replace(/\s+/g, "")] = 1; }); } catch (e) {}
+  var hints = [siteHint, slip.site, slip.address].filter(function (h) { return String(h || "").trim(); });
+  var all = rowsToOrders_(ss).filter(function (x) {
+    var o = x.order || {};
+    if (done[x.id] || !(o.lines || []).length) return false;
+    var od = rcDays_(day, o.orderDate);
+    return od === null || (od >= -3 && od <= 60);   // 出貨日期在訂貨日前 3 天～後 60 天內
+  });
+  var bySite = all.filter(function (x) { return rcSiteOk_(x.order.site, hints); });
+  var pool = bySite.length ? bySite : all;
+  var scored = pool.map(function (x) {
+    var o = x.order, hit = 0;
+    items.forEach(function (it) {
+      var b = 0;
+      o.lines.forEach(function (l) { b = Math.max(b, rcItemSim_(it.name, l, alias)); });
+      if (b >= 0.45) hit++;
+    });
+    var frac = items.length ? hit / items.length : 0, dd = rcDays_(day, o.dueDate);
+    var near = dd === null ? 0 : Math.max(0, 1 - Math.abs(dd) / 14);
+    return { id: x.id, no: o.no || "", site: o.site || "", dueDate: o.dueDate || "", frac: frac, score: frac + 0.15 * near + (bySite.length ? 0.2 : 0) };
+  }).sort(function (a, b) { return b.score - a.score; });
+  var best = scored[0], need = bySite.length ? 0.5 : 0.7;
+  // 只有工地對到、品項讀不到（例如照片很糊）：工地裡只有一張待核對的單就用那張
+  if (best && best.frac < need && !(bySite.length === 1 && !items.length)) best = null;
+  return { best: best || null, list: scored.slice(0, 3) };
+}
+// ---- 放進／拿出某張叫料單的出貨核對 ----
+function rcptDetach_(rec) {
+  if (!rec.orderId) return;
+  var sh = shipSheet_(), f = shipFind_(sh, rec.orderId);
+  if (!f) return;
+  shipPut_(sh, { id: rec.orderId }, f, function (r) {
+    var slips = [];
+    try { slips = JSON.parse(r[10] || "[]"); } catch (e) {}
+    r[10] = JSON.stringify(slips.filter(function (s) { return s.rid !== rec.id; })).slice(0, 45000);
+    r[7] = String(r[7]).split(",").filter(function (x) { return x && x !== rec.fileId; }).join(",");
+    if (r[3] === RCPT_WAIT && !slips.some(function (s) { return s.rid && s.rid !== rec.id; })) r[3] = "";
+  });
+}
+function rcptAttach_(rec, order) {
+  var sh = shipSheet_(), f = shipFind_(sh, order.id);
+  shipPut_(sh, { id: order.id, no: order.no, site: order.site }, f, function (r) {
+    var slips = [];
+    try { slips = JSON.parse(r[10] || "[]"); } catch (e) {}
+    slips = slips.filter(function (s) { return s.rid !== rec.id; });
+    slips.push({ vendor: rec.vendor, no: rec.no, date: rec.date, fileId: rec.fileId, rid: rec.id, line: 1,
+      items: (rec.items || []).map(function (it) { return { name: it.name, qty: it.qty === "" || it.qty == null ? "" : it.qty, lk: "" }; }) });
+    r[10] = JSON.stringify(slips).slice(0, 45000);
+    if (rec.fileId && String(r[7]).split(",").indexOf(rec.fileId) < 0) r[7] = String(r[7]).split(",").filter(String).concat([rec.fileId]).join(",");
+    if (!r[3] || r[3] === "未核對") r[3] = RCPT_WAIT;
+  });
+  rec.orderId = order.id; rec.orderNo = order.no;
+}
+function lineShip_(body) {
+  var key = LINE_KEY_FIXED || PropertiesService.getScriptProperties().getProperty("LINE_KEY");
+  if (!key || String(body.key || "") !== key) return { ok: false, error: "LINE_KEY 不正確" };
+  var sh = rcptSheet_(), now = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm");
+  var msgId = String(body.msgId || "").replace(/[^\w\-]/g, "").slice(0, 60);
+  var id = msgId ? "rc" + msgId : "rc" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  var f = rcptFind_(sh, id), old = f ? rcptRec_(f.r) : null;
+  if (body.del) {
+    if (!old) return { ok: true, done: false };
+    rcptDetach_(old);
+    try { if (old.fileId) DriveApp.getFileById(old.fileId).setTrashed(true); } catch (e) {}
+    sh.deleteRow(f.row);
+    return { ok: true, done: true };
+  }
+  var s = body.slip || {};
+  var rec = {
+    id: id, at: old ? old.at : now, from: String(body.from || "").trim(),
+    site: String(s.site || "").trim(), vendor: String(s.vendor || "").trim(), no: String(s.no || "").trim(),
+    date: lnDate_(s.date), signer: String(s.signer || "").trim(), signed: s.signed === true ? "有" : s.signed === false ? "沒有" : "",
+    fileId: old ? old.fileId : "", url: old ? old.url : "", orderId: "", orderNo: "", how: "", model: String(body.model || ""),
+    note: [String(s.note || "").trim(), String(s.address || "").trim() ? "送貨地址：" + String(s.address).trim() : ""].filter(String).join("；"),
+    items: (s.items || []).map(function (it) {
+      return { name: String((it && (it.name || it.item)) || "").replace(/\s+/g, " ").trim(), qty: it && it.qty !== "" && it.qty != null && isFinite(lnQty_(it.qty)) && /\d/.test(String(it.qty)) ? lnQty_(it.qty) : "", unit: String((it && it.unit) || "").trim() };
+    }).filter(function (it) { return it.name; })
+  };
+  // 工地：先用單上寫的，再用 LINE 群組對照表的工程名稱，最後用工地名單比對
+  var sites = getSites_(book_()).filter(function (x) { return !x.off; }), hints = [body.siteHint, rec.site, s.address];
+  var hit = null;
+  sites.forEach(function (x) { if (rcSiteOk_(x.name, hints.filter(Boolean)) && (!hit || x.name.length > hit.name.length)) hit = x; });
+  if (hit) rec.site = hit.name; else if (!rec.site) rec.site = String(body.siteHint || "").trim();
+  // 照片
+  var ph = body.photo || {}, data = String(ph.data || "");
+  if (data) {
+    if (data.length > 12000000) return { ok: false, error: "照片太大" };
+    var mime = /^image\/(jpeg|png|webp|heic)$/.test(ph.mime) ? ph.mime : "image/jpeg";
+    var nm = ["簽收單", rec.vendor, rec.no, now.replace(/[ :\-]/g, "")].filter(String).join("_").replace(/[\\\/:*?"<>|]/g, "") + ".jpg";
+    var file = shipFolder_(rec.site || "未填工地", (rec.date || now).slice(0, 7)).createFile(Utilities.newBlob(Utilities.base64Decode(data), mime, nm));
+    if (old && old.fileId) { try { DriveApp.getFileById(old.fileId).setTrashed(true); } catch (e) {} }
+    rec.fileId = file.getId(); rec.url = file.getUrl();
+  }
+  if (old) rcptDetach_(old);
+  var m = rcptMatch_(rec, body.siteHint);
+  if (m.best) { rcptAttach_(rec, m.best); rec.how = "自動（像 " + Math.round(m.best.frac * 100) + "%）"; }
+  else rec.how = "沒對到";
+  rcptWrite_(sh, f, rec);
+  return { ok: true, id: id, site: rec.site, n: rec.items.length,
+    matched: m.best ? { id: m.best.id, no: m.best.no, site: m.best.site, dueDate: m.best.dueDate, pct: Math.round(m.best.frac * 100) } : null,
+    maybe: m.best ? [] : m.list.map(function (x) { return { no: x.no, site: x.site, pct: Math.round(x.frac * 100) }; }) };
+}
+// 電腦版（管理員）：LINE 簽收單清單、照片、手動改對應的叫料單
+function shipRcpt_(body) {
+  var sh = rcptSheet_();
+  if (body.action === "shipRcptList") {
+    return { ok: true, list: rcptRows_(sh).filter(function (r) { return r[0]; }).map(rcptRec_).reverse().slice(0, 500) };
+  }
+  var f = rcptFind_(sh, String(body.rid || ""));
+  if (!f) return { ok: false, error: "找不到這張簽收單" };
+  var rec = rcptRec_(f.r);
+  if (body.action === "shipRcptImg") {
+    if (!rec.fileId) return { ok: false, error: "這張沒有照片" };
+    var b = DriveApp.getFileById(rec.fileId).getBlob();
+    return { ok: true, mime: b.getContentType(), data: Utilities.base64Encode(b.getBytes()) };
+  }
+  if (body.action === "shipRcptLink") {
+    var oid = String(body.orderId || "");
+    rcptDetach_(rec);
+    rec.orderId = ""; rec.orderNo = ""; rec.how = "沒對到";
+    if (oid) {
+      var o = rowsToOrders_(book_()).filter(function (x) { return x.id === oid; })[0];
+      if (!o) return { ok: false, error: "找不到這張叫料單" };
+      rcptAttach_(rec, { id: o.id, no: o.order.no || "", site: o.order.site || "" });
+      rec.how = "手動";
+    }
+    rcptWrite_(sh, f, rec);
+    return { ok: true, rcpt: rec };
+  }
+  return { ok: false, error: "未知的動作" };
 }
 
 // ---------- 電腦版：價目表 ----------
