@@ -933,7 +933,7 @@ function shipCalc(x,recv){
 }
 function shipOf(x){return S.ships&&S.ships[x.id]}
 function shipStatus(x){var r=shipOf(x);return r&&r.status||"未核對"}
-function shipChip(s){var c={"已到齊":"s-ok","有短少":"s-bad","有多送":"s-warn","部分核對":"s-warn"}[s]||"s-none";return '<span class="st '+c+'">'+esc(s)+'</span>'}
+function shipChip(s){var c={"已到齊":"s-ok","有短少":"s-bad","有多送":"s-warn","部分核對":"s-warn","簽收單待確認":"s-warn"}[s]||"s-none";return '<span class="st '+c+'">'+esc(s)+'</span>'}
 // 出貨品名對照：以前核對過的「出貨單寫法 → 叫料品名」（後台從「出貨明細」整理，存在「出貨品名對照」分頁）
 function salNz(s){return normT(s).replace(/^[\/|_\-•·．.]+/,"")}
 function lineFull(l){return (lineLabel(l)+" "+[l.size,l.spec].filter(Boolean).join(" ")).trim()}
@@ -945,32 +945,51 @@ function pShip(){
   if(!S.ships&&!S.shipErr){loadShips().then(function(){if(S.page==="ship")render()});return hero("叫料紀錄","出貨核對",[])+'<div class="spin">讀取核對紀錄中…</div>'}
   if(S.shipErr)return hero("叫料紀錄","出貨核對",[])+'<div class="content"><div class="panel"><div class="warn">讀取失敗：'+esc(S.shipErr)+'<br>如果寫「未知的動作」，代表後台還沒更新到有出貨核對的版本。</div></div></div>';
   var f=S.shipF||(S.shipF={tab:"待核對",site:""});
-  var cnt={"待核對":0,"有問題":0,"已到齊":0,"全部":S.orders.length,"品名對照":(S.salias||[]).length};
+  if(!S.rcpt&&!S.rcLoading){S.rcLoading=1;loadRcpt().then(function(){S.rcLoading=0;if(S.page==="ship")render()})}
+  var cnt={"待核對":0,"有問題":0,"已到齊":0,"全部":S.orders.length,"品名對照":(S.salias||[]).length,"LINE 簽收單":(S.rcpt||[]).filter(function(r){return !r.orderId}).length};
   S.orders.forEach(function(x){var s=shipStatus(x);if(s==="已到齊")cnt["已到齊"]++;else if(s==="有短少"||s==="有多送")cnt["有問題"]++;else cnt["待核對"]++});
   var list=S.orders.filter(function(x){var s=shipStatus(x);if(f.site&&O(x).site!==f.site)return false;
     if(f.tab==="已到齊")return s==="已到齊";if(f.tab==="有問題")return s==="有短少"||s==="有多送";if(f.tab==="待核對")return s!=="已到齊"&&s!=="有短少"&&s!=="有多送";return true});
   if(f.tab==="待核對")list=list.slice().sort(function(a,b){return (oDue(a)||"9").localeCompare(oDue(b)||"9")});
+  if(f.tab==="LINE 簽收單")return hero("叫料紀錄","出貨核對",["LINE 簽收單 "+(S.rcpt||[]).length+" 張","沒對到叫料單 "+cnt["LINE 簽收單"]+" 張"])+'<div class="content">'+rcptPage(cnt)+'</div>';
   if(f.tab==="品名對照")return hero("叫料紀錄","出貨核對",["品名對照 "+cnt["品名對照"]+" 筆"])+'<div class="content">'+salPage(cnt)+'</div>';
   var sel=S.orders.filter(function(x){return x.id===S.shipSel})[0];
   var sites=S.orders.map(function(x){return O(x).site}).filter(uniq).sort();
-  var left='<div class="panel"><div class="tabs2">'+["待核對","有問題","已到齊","全部","品名對照"].map(function(k){return '<button type="button" data-shtab="'+k+'" class="'+(f.tab===k?"on":"")+'">'+k+'<span class="c">'+cnt[k]+'</span></button>'}).join("")+'</div>'+
+  var left='<div class="panel"><div class="tabs2">'+SHTABS.map(function(k){return '<button type="button" data-shtab="'+k+'" class="'+(f.tab===k?"on":"")+'">'+k+(k==="品名對照"?'':'<span class="c">'+cnt[k]+'</span>')+'</button>'}).join("")+'</div>'+
     '<div class="f"><select class="in grow" id="shSite" aria-label="工地"><option value="">全部工地</option>'+sites.map(function(s){return '<option '+(s===f.site?"selected":"")+'>'+esc(s)+'</option>'}).join("")+'</select></div>'+
     (list.length?'<div class="tw" style="max-height:calc(100vh - 300px)"><table><tr><th>單號／工地</th><th>交貨日</th><th>狀態</th></tr>'+list.map(function(x){var o=O(x),r=shipOf(x);return '<tr class="click'+(x.id===S.shipSel?' sel':'')+'" data-ship="'+esc(x.id)+'"><td><b>'+esc(o.no||"—")+'</b><small>'+esc(o.site)+'・'+esc(x.who)+'</small></td><td>'+esc(oDue(x)||o.dueDate||"")+(oDue(x)&&oDue(x)<TODAY&&shipStatus(x)==="未核對"?'<small style="color:#c0392b">已過交貨日</small>':'')+'</td><td>'+shipChip(shipStatus(x))+(r&&r.photos&&r.photos.length?'<small>📷 '+r.photos.length+'</small>':'')+'</td></tr>'}).join("")+'</table></div>':'<div class="empty">這裡沒有叫料單</div>')+'</div>';
   var right=sel?shipDetail(sel):'<div class="panel"><div class="empty" style="padding:60px 20px">← 從左邊選一張叫料單開始核對<br><small style="color:var(--mu)">每個品項填到貨數量，或上傳出貨單照片讓系統幫你讀數量</small></div></div>';
   return hero("叫料紀錄","出貨核對",["待核對 "+cnt["待核對"]+" 張","有問題 "+cnt["有問題"]+" 張","照片存在雲端硬碟「叫料小幫手_出貨照片」"])+'<div class="content"><div class="ship2">'+left+right+'</div></div>';
 }
 function salPage(cnt){var L=(S.salias||[]).slice().sort(function(a,b){return poShort(a.v).localeCompare(poShort(b.v),"zh-Hant")||a.std.localeCompare(b.std,"zh-Hant")});
-  return '<div class="panel"><div class="tabs2">'+["待核對","有問題","已到齊","全部","品名對照"].map(function(k){return '<button type="button" data-shtab="'+k+'" class="'+(S.shipF.tab===k?"on":"")+'">'+k+(k==="品名對照"?'':'<span class="c">'+cnt[k]+'</span>')+'</button>'}).join("")+'</div>'+
+  return '<div class="panel"><div class="tabs2">'+SHTABS.map(function(k){return '<button type="button" data-shtab="'+k+'" class="'+(S.shipF.tab===k?"on":"")+'">'+k+(k==="品名對照"?'':'<span class="c">'+cnt[k]+'</span>')+'</button>'}).join("")+'</div>'+
     '<div class="note">廠商出貨單上的寫法常跟我們叫料單不一樣。每次「💾 儲存核對結果」時，系統會把出貨單明細裡「出貨單品名 → 對應叫料品項」記下來，之後別張單出現同樣寫法就會直接對到。<br>如果有對錯的，按「停用」就不會再用（試算表「出貨品名對照」分頁也看得到，停用欄打勾一樣有效）。</div>'+
     (S.saliasErr?'<div class="warn">讀取失敗：'+esc(S.saliasErr)+'（後台可能還沒更新）</div>':'')+
     '<div class="f"><input class="in grow" id="shSalQ" type="search" placeholder="找廠商或品名，例如：角鐵、鋐霖" aria-label="搜尋品名對照"></div>'+
     (L.length?'<div class="tw" style="max-height:calc(100vh - 360px)"><table><tr><th>廠商</th><th>出貨單上的寫法</th><th>對應叫料品名</th><th class="n">對到次數</th><th>最近叫料單</th><th></th></tr>'+L.map(function(a,i){return '<tr data-salrow="1"'+(a.off?' style="opacity:.5"':'')+'><td>'+esc(poShort(a.v))+'</td><td>'+esc(a.raw)+'</td><td><b>'+esc(a.std)+'</b></td><td class="n">'+a.n+'</td><td>'+esc(a.no)+'<small>'+esc(a.at)+'</small></td><td>'+(a.off?'<span class="st s-none">已停用</span> <button type="button" class="btn sm" data-saloff="'+i+'|0">恢復</button>':'<button type="button" class="btn sm" data-saloff="'+i+'|1">停用</button>')+'</td></tr>'}).join("")+'</table></div>':'<div class="empty">'+(S.salias?'還沒有對照。儲存出貨核對後就會慢慢累積。':'讀取中…')+'</div>')+'</div>'}
+var SHTABS=["待核對","有問題","已到齊","全部","LINE 簽收單","品名對照"];
+// LINE 助理收到的簽收單：後台已放進對到的叫料單，打開時才用品名比對填「對應叫料品項」（只做一次）
+function lineSlips(x,d){var n=0;(d.slips||[]).forEach(function(s){if(s.line&&!s.mt){matchSlip(x,s);s.mt=1;n++}});if(n){d.lineNew=1;d.dirty=true}}
+function loadRcpt(){return api({action:"shipRcptList"}).then(function(j){S.rcpt=j&&j.ok?j.list||[]:[];S.rcErr=j&&j.ok?"":(j&&j.error||"")}).catch(function(e){S.rcpt=[];S.rcErr=String(e.message||e)})}
+function rcptPage(cnt){var L=S.rcpt||[],f=S.shipF,show=L.filter(function(r){return f.rcAll||!r.orderId});
+  var opts=function(r){var os=S.orders.slice().sort(function(a,b){var sa=O(a).site===r.site?0:1,sb=O(b).site===r.site?0:1;return sa-sb||String(oDate(b)||"").localeCompare(String(oDate(a)||""))}).slice(0,120);
+    return '<option value="">（沒有對到，選一張叫料單）</option>'+os.map(function(x){var o=O(x);return '<option value="'+esc(x.id)+'" '+(x.id===r.orderId?"selected":"")+'>'+esc((o.no||"—")+"　"+o.site+"　訂 "+(oDate(x)||o.orderDate||"")+"・"+lines(x).length+" 項")+'</option>'}).join("")};
+  return '<div class="panel"><div class="tabs2">'+SHTABS.map(function(k){return '<button type="button" data-shtab="'+k+'" class="'+(f.tab===k?"on":"")+'">'+k+(k==="品名對照"?'':'<span class="c">'+cnt[k]+'</span>')+'</button>'}).join("")+'</div>'+
+    '<div class="note">在 LINE 群組傳簽收單（送貨單）照片，LINE 助理會自動讀取，用工地、日期、品項找對應的叫料單，放進那張單的出貨核對（狀態「簽收單待確認」）。<br>這裡列出 LINE 收到的每一張簽收單；沒對到或對錯的，在「叫料單」欄選正確的那張就好。</div>'+
+    (S.rcErr?'<div class="warn">讀取失敗：'+esc(S.rcErr)+'（後台可能還沒更新）</div>':'')+
+    '<div class="f"><label style="font-size:13px"><input type="checkbox" id="rcAll" '+(f.rcAll?"checked":"")+'> 也顯示已經對到叫料單的（全部 '+L.length+' 張）</label><button type="button" class="btn sm" data-rcre="1" style="margin-left:auto">↻ 重新整理</button></div>'+
+    (!S.rcpt?'<div class="spin">讀取中…</div>':show.length?'<div class="tw" style="max-height:calc(100vh - 360px)"><table><tr><th>收到時間</th><th>廠商／單號</th><th>工地</th><th>出貨日期</th><th>品項</th><th>簽收</th><th>叫料單</th><th>照片</th></tr>'+show.map(function(r){var k="rc:"+r.id,src=S.img&&S.img[k];
+      return '<tr><td>'+esc(r.at)+'<small>'+esc(r.from)+'</small></td><td><b>'+esc(r.vendor||"？")+'</b><small>'+esc(r.no)+'</small></td><td>'+esc(r.site)+'</td><td>'+esc(r.date)+'</td>'+
+      '<td><details><summary style="cursor:pointer">'+(r.items||[]).length+' 項</summary><small>'+(r.items||[]).map(function(it){return esc(it.name+(it.qty!==""&&it.qty!=null?" "+it.qty+(it.unit||""):""))}).join("<br>")+'</small></details>'+(r.note?'<small>'+esc(r.note)+'</small>':'')+'</td>'+
+      '<td>'+(r.signed==="有"?'<span class="st s-ok">有簽名</span>':r.signed==="沒有"?'<span class="st s-bad">沒簽名</span>':'')+'<small>'+esc(r.signer)+'</small></td>'+
+      '<td><select class="in" data-rclink="'+esc(r.id)+'" style="max-width:260px">'+opts(r)+'</select><small>'+esc(r.how)+'</small>'+(r.orderId?'<button type="button" class="btn sm" data-rcopen="'+esc(r.orderId)+'" style="margin-top:4px">開啟核對</button>':'')+'</td>'+
+      '<td>'+(r.fileId?(src?'<div class="ph" data-phview="'+esc(k)+'"><img src="'+src+'" alt="簽收單照片"></div>':'<button type="button" class="btn sm" data-rcimg="'+esc(r.id)+'">看照片</button>'):'')+'</td></tr>'}).join("")+'</table></div>':'<div class="empty">'+(L.length?'每一張都已經對到叫料單了 ✓':'還沒有 LINE 簽收單。在 LINE 群組傳簽收單照片就會出現在這裡。')+'</div>')+'</div>'}
 function shipDetail(x){
   var o=O(x),r=shipOf(x)||{photos:[],recv:{}};
   var d=S.shipD&&S.shipD.id===x.id?S.shipD:(S.shipD={id:x.id,recv:JSON.parse(JSON.stringify(r.recv||{})),note:r.note||"",sug:{},dirty:false});
   if(!d.loaded&&r.photos&&r.photos.length){d.loaded=1;api({action:"shipGet",id:x.id}).then(function(j){if(!j.ok||!j.ship||S.shipD!==d)return;d.text=d.text||j.ship.text||"";d.slips=d.slips||j.ship.slips||[];
-      if(!d.slips.length&&d.text){var s0=parseSlip(d.text);if(s0.items.length){s0.fileId=r.photos[r.photos.length-1];matchSlip(x,s0);d.slips=[s0];d.slipNew=1}}if(d.text||d.slips.length)applyOcr(x,d,d.text,true);if(S.page==="ship")shipRefresh()})}
-  else if(!d.loaded){d.loaded=1;d.slips=d.slips||r.slips||[];if(d.slips.length)applyOcr(x,d,"",true)}
+      if(!d.slips.length&&d.text){var s0=parseSlip(d.text);if(s0.items.length){s0.fileId=r.photos[r.photos.length-1];matchSlip(x,s0);d.slips=[s0];d.slipNew=1}}lineSlips(x,d);if(d.text||d.slips.length)applyOcr(x,d,d.text,true);if(S.page==="ship")shipRefresh()})}
+  else if(!d.loaded){d.loaded=1;d.slips=d.slips||r.slips||[];lineSlips(x,d);if(d.slips.length)applyOcr(x,d,"",true)}
   var c=shipCalc(x,d.recv);
   var lab={ok:'<span class="st s-ok">到齊</span>',short:'<span class="st s-bad">少送</span>',none:'<span class="st s-bad">沒到</span>',over:'<span class="st s-warn">多送</span>',"":'<span class="st s-none">未填</span>'};
   var rows=lines(x).map(function(l,i){var k=lkey(l,i),v=d.recv[k];v=v===undefined?"":v;var diff=v===""?"":(+v-(+l.qty||0));
@@ -989,9 +1008,10 @@ function shipDetail(x){
    '<div style="padding:10px 18px"><b style="font-size:13px">出貨單照片</b><div class="phs">'+(ph||'<span style="color:var(--mu);font-size:13px">還沒有照片。可以一次選多張，手機會直接開相機。</span>')+'</div>'+
    (d.text?'<details style="margin-top:8px"><summary style="cursor:pointer;color:var(--mu);font-size:13px">看照片讀到的文字</summary><pre class="ocr">'+esc(d.text)+'</pre></details>':'')+
    '<div class="slips"><div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:14px"><b style="font-size:13px">出貨單明細（記錄廠商品名，之後對帳單來可以核對）</b><small style="color:var(--mu)">照片讀到的品名和數量會自動列在這裡，可以修改；「對應叫料品項」選好後按「用明細重新計算」</small></div>'+
+     (d.lineNew?'<div class="note" style="margin:6px 0">🧾 這張單有 LINE 助理收到的簽收單，讀到的數量已經填進上面「到貨」欄（黃色框）。請對照照片確認，數字不對直接改，再按「💾 儲存核對結果」。</div>':'')+
      (d.slipNew?'<div class="note" style="margin:6px 0">這張單之前上傳的照片，系統用新方法重新讀出下面的明細，請確認後按「儲存核對結果」。</div>':'')+
      (d.slips||[]).map(function(s,si){return '<div class="slip"><div class="slh"><label>廠商<input class="in" data-slv="'+si+'|vendor" value="'+esc(s.vendor||"")+'"></label><label>出貨單號<input class="in" data-slv="'+si+'|no" value="'+esc(s.no||"")+'"></label><label>出貨日期<input class="in" data-slv="'+si+'|date" value="'+esc(s.date||"")+'" placeholder="2026-11-25"></label><button type="button" class="btn sm danger" data-slx="'+si+'">刪除這張</button></div>'+
-       '<table class="slt"><tr><th>廠商品名（出貨單上）</th><th class="n">數量</th><th>對應叫料品項</th><th></th></tr>'+(s.items||[]).map(function(it,ii){return '<tr'+(it.lk?'':' class="nolk"')+'><td><input class="in" data-sli="'+si+'|'+ii+'|name" value="'+esc(it.name||"")+'"></td><td class="n"><input class="in" data-sli="'+si+'|'+ii+'|qty" value="'+esc(it.qty==null?"":it.qty)+'" inputmode="decimal" style="width:70px;text-align:right"></td><td><select class="in" data-sli="'+si+'|'+ii+'|lk">'+'<option value="">（沒有對應）</option>'+lines(x).map(function(l,i){var k=lkey(l,i);return '<option value="'+esc(k)+'" '+(k===it.lk?"selected":"")+'>'+esc((i+1)+". "+lineLabel(l)+" "+[l.size,l.spec].filter(Boolean).join(" ")+"（叫 "+(l.qty||0)+" "+(l.unit||"")+"）")+'</option>'}).join("")+'</select></td><td><button type="button" class="btn sm" data-slix="'+si+'|'+ii+'" aria-label="刪除這一行">×</button></td></tr>'}).join("")+'</table>'+
+       '<table class="slt"><tr><th>廠商品名（出貨單上）</th><th class="n">數量</th><th>對應叫料品項</th><th></th></tr>'+(s.line?'<div style="font-size:12px;color:#06a04a;margin:4px 0">🧾 LINE 助理收到的簽收單</div>':'')+(s.items||[]).map(function(it,ii){return '<tr'+(it.lk?'':' class="nolk"')+'><td><input class="in" data-sli="'+si+'|'+ii+'|name" value="'+esc(it.name||"")+'"></td><td class="n"><input class="in" data-sli="'+si+'|'+ii+'|qty" value="'+esc(it.qty==null?"":it.qty)+'" inputmode="decimal" style="width:70px;text-align:right"></td><td><select class="in" data-sli="'+si+'|'+ii+'|lk">'+'<option value="">（沒有對應）</option>'+lines(x).map(function(l,i){var k=lkey(l,i);return '<option value="'+esc(k)+'" '+(k===it.lk?"selected":"")+'>'+esc((i+1)+". "+lineLabel(l)+" "+[l.size,l.spec].filter(Boolean).join(" ")+"（叫 "+(l.qty||0)+" "+(l.unit||"")+"）")+'</option>'}).join("")+'</select></td><td><button type="button" class="btn sm" data-slix="'+si+'|'+ii+'" aria-label="刪除這一行">×</button></td></tr>'}).join("")+'</table>'+
        '<button type="button" class="btn sm" data-sliadd="'+si+'" style="margin-top:6px">＋ 加一行</button></div>'}).join("")+
      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn" data-sladd="1">＋ 手動新增一張出貨單</button>'+((d.slips||[]).length?'<button type="button" class="btn" data-slre="1">↻ 用明細重新計算到貨數量</button>':'')+'</div></div>'+
    '<label style="display:block;margin-top:10px;font-size:13px">備註（例如：少送的會補、哪裡有問題）<textarea class="in" id="shNote" rows="2" style="width:100%">'+esc(d.note)+'</textarea></label>'+
@@ -1086,6 +1106,9 @@ function shipClick(e){
   if(t=q("[data-shtab]")){S.shipF.tab=t.dataset.shtab;render();return true}
   if(t=q("[data-saloff]")){var so=t.dataset.saloff.split("|"),L0=(S.salias||[]).slice().sort(function(a,b){return poShort(a.v).localeCompare(poShort(b.v),"zh-Hant")||a.std.localeCompare(b.std,"zh-Hant")}),a0=L0[+so[0]];if(!a0)return true;t.disabled=true;
     api({action:"shipAliasOff",raw:a0.raw,std:a0.std,off:so[1]==="1"}).then(function(j){if(!j.ok)throw new Error(j.error);a0.off=so[1]==="1";toast(a0.off?"已停用，之後不會再用這組對照":"已恢復");render()}).catch(function(e){t.disabled=false;toast("失敗："+(e.message||e))});return true}
+  if(q("[data-rcre]")){S.rcpt=null;render();return true}
+  if(t=q("[data-rcopen]")){S.shipF.tab="全部";S.shipSel=t.dataset.rcopen;S.shipD=null;render();return true}
+  if(t=q("[data-rcimg]")){var rid=t.dataset.rcimg;t.disabled=true;t.textContent="載入中…";api({action:"shipRcptImg",rid:rid}).then(function(j){if(!j.ok)throw new Error(j.error);S.img=S.img||{};S.img["rc:"+rid]="data:"+j.mime+";base64,"+j.data;shipRefresh()}).catch(function(e){t.disabled=false;t.textContent="看照片";toast("讀取照片失敗："+(e.message||e))});return true}
   if(t=q("[data-ship]")){if(S.shipD&&S.shipD.dirty&&S.shipD.id!==t.dataset.ship&&!confirm("這張還沒儲存，確定要換別張嗎？"))return true;S.shipSel=t.dataset.ship;S.shipD=null;render();return true}
   var x=S.orders.filter(function(o){return o.id===S.shipSel})[0],d=S.shipD;if(!x||!d)return false;
   if(q("[data-shall]")){lines(x).forEach(function(l,i){d.recv[lkey(l,i)]=+l.qty||0});d.sug={};d.dirty=true;d.msg="";shipRefresh();return true}
@@ -1099,7 +1122,7 @@ function shipClick(e){
   if(t=q("[data-phdel]")){if(!confirm("刪除這張照片？（會移到雲端硬碟的垃圾桶）"))return true;api({action:"shipDelPhoto",id:x.id,fileId:t.dataset.phdel}).then(function(j){if(!j.ok)throw new Error(j.error);S.ships[x.id]=j.ship;shipRefresh();toast("已刪除照片")}).catch(function(err){toast("刪除失敗："+(err.message||err))});return true}
   if(t=q("[data-phview]")){var src=S.img&&S.img[t.dataset.phview];if(src){var v=document.createElement("div");v.className="phbig";v.innerHTML='<img src="'+src+'" alt="出貨照片"><span>點一下關閉</span>';v.onclick=function(){v.remove()};document.body.appendChild(v)}return true}
   if(t=q("[data-shsave]")){var c=shipCalc(x,d.recv),o=O(x);t.disabled=true;t.textContent="儲存中…";
-    api({action:"shipSave",id:x.id,no:o.no,site:o.site,recv:d.recv,status:c.status,note:($("shNote")||{}).value||"",slips:(d.slips||[]).map(function(s){return {vendor:s.vendor||"",no:s.no||"",date:s.date||"",fileId:s.fileId||"",items:(s.items||[]).filter(function(it){return String(it.name||"").trim()}).map(function(it){var li=-1;lines(x).forEach(function(l,i){if(lkey(l,i)===it.lk)li=i});var l=li>=0?lines(x)[li]:null;return {name:String(it.name).trim(),qty:it.qty===""||it.qty==null?"":+it.qty,lk:it.lk||"",lkName:l?(lineLabel(l)+" "+[l.size,l.spec].filter(Boolean).join(" ")).trim():""}})}})}).then(function(j){if(!j.ok)throw new Error(j.error);S.ships[x.id]=j.ship;S.shipD=null;loadSAlias().then(function(){if(S.page==="ship")render()});toast("已儲存："+(c.status||"未核對"));render()}).catch(function(err){t.disabled=false;t.textContent="💾 儲存核對結果";toast("儲存失敗："+(err.message||err))});return true}
+    api({action:"shipSave",id:x.id,no:o.no,site:o.site,recv:d.recv,status:c.status,note:($("shNote")||{}).value||"",slips:(d.slips||[]).map(function(s){return {vendor:s.vendor||"",no:s.no||"",date:s.date||"",fileId:s.fileId||"",rid:s.rid||"",line:s.line?1:0,mt:s.line?1:0,items:(s.items||[]).filter(function(it){return String(it.name||"").trim()}).map(function(it){var li=-1;lines(x).forEach(function(l,i){if(lkey(l,i)===it.lk)li=i});var l=li>=0?lines(x)[li]:null;return {name:String(it.name).trim(),qty:it.qty===""||it.qty==null?"":+it.qty,lk:it.lk||"",lkName:l?(lineLabel(l)+" "+[l.size,l.spec].filter(Boolean).join(" ")).trim():""}})}})}).then(function(j){if(!j.ok)throw new Error(j.error);S.ships[x.id]=j.ship;S.shipD=null;S.rcpt=null;loadSAlias().then(function(){if(S.page==="ship")render()});toast("已儲存："+(c.status||"未核對"));render()}).catch(function(err){t.disabled=false;t.textContent="💾 儲存核對結果";toast("儲存失敗："+(err.message||err))});return true}
   return false;
 }
 function shipInput(e){if(S.page==="ship"&&e.target.id==="shSalQ"){var w=e.target.value.trim().toLowerCase().split(/\s+/).filter(Boolean);document.querySelectorAll("#page tr[data-salrow]").forEach(function(r){var tx=r.textContent.toLowerCase();r.style.display=w.every(function(k){return tx.indexOf(k)>=0})?"":"none"});return true}
@@ -1111,6 +1134,8 @@ function shipInput(e){if(S.page==="ship"&&e.target.id==="shSalQ"){var w=e.target
   return false}
 function shipChange(e){if(S.page!=="ship")return false;var t=e.target;
   if(t.id==="shSite"){S.shipF.site=t.value;render();return true}
+  if(t.id==="rcAll"){S.shipF.rcAll=t.checked;render();return true}
+  if(t.dataset.rclink){var rid=t.dataset.rclink,v=t.value;t.disabled=true;api({action:"shipRcptLink",rid:rid,orderId:v}).then(function(j){if(!j.ok)throw new Error(j.error);(S.rcpt||[]).forEach(function(r,i){if(r.id===rid)S.rcpt[i]=j.rcpt});S.shipD=null;return loadShips()}).then(function(){toast(v?"已放進這張叫料單的出貨核對":"已拿掉對應");render()}).catch(function(e){t.disabled=false;toast("失敗："+(e.message||e))});return true}
   if(t.dataset.recv!==undefined){shipRefresh();return true}
   if(t.dataset.sli&&/\|lk$/.test(t.dataset.sli)){var c2=t.dataset.sli.split("|");S.shipD.slips[+c2[0]].items[+c2[1]].lk=t.value;S.shipD.dirty=true;shipAuto();return true}
   if(t.dataset.sli&&/\|qty$/.test(t.dataset.sli)){shipAuto();return true}
