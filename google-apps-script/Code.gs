@@ -1206,13 +1206,15 @@ function priceFolder_(vendor, date) {
   return get(get(get(null, PRICE_ROOT), vendor || "未填廠商"), y + "年");
 }
 // 羿萱自己整理的「各廠商品項比價表」（從對帳單整理的實際進價）。每次打開價目表都直接讀最新的，只讀不改。
-// 讀「比價總表」分頁，靠第一列標題找欄位，所以欄位順序可以變，但標題名稱和分頁名稱不要改。
+// 讀名稱開頭是「比價總表」的分頁，靠第一列標題找欄位，所以欄位順序可以變，但標題名稱和分頁名稱不要改。
 var PRICE_EXT_ID = "1GD1TsCIZmtWWoM45ybbpsuI9kueO7hhaUGkmjcYuGlU";
 var PRICE_EXT_NAME = "各廠商品項比價表";
 var PRICE_EXT_TAB = "比價總表";
 function priceExtRows_() {
   try {
-    var sh = SpreadsheetApp.openById(PRICE_EXT_ID).getSheetByName(PRICE_EXT_TAB);
+    // 分頁名稱只要開頭是「比價總表」就讀（例如「比價總表（叫料小幫手讀取・勿改名）」）；剛好叫「比價總表」的優先。
+    var tabs = SpreadsheetApp.openById(PRICE_EXT_ID).getSheets(), sh = null;
+    tabs.forEach(function (t) { var n = t.getName().trim(); if (n === PRICE_EXT_TAB || (!sh && n.indexOf(PRICE_EXT_TAB) === 0)) sh = n === PRICE_EXT_TAB ? t : (sh || t); });
     if (!sh) return { rows: [], error: "找不到「" + PRICE_EXT_TAB + "」分頁" };
     var v = sh.getDataRange().getValues();
     if (v.length < 2) return { rows: [], error: "" };
