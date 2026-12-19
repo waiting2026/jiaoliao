@@ -366,7 +366,8 @@ function pMoney(n){return n==null?"—":"$"+(Math.round(n*100)/100).toLocaleStri
 function pKey(s){return String(s||"").toLowerCase().replace(/[\s　()（）]/g,"")}
 function pDateKey(s){var m=String(s||"").match(/(\d{2,4})\D(\d{1,2})(?:\D(\d{1,2}))?/);if(!m)return "";var y=+m[1];if(y>1900)y-=1911;return ("00"+y).slice(-3)+"."+("0"+m[2]).slice(-2)+(m[3]?"."+("0"+m[3]).slice(-2):"")}
 function rocToday(){var d=new Date();return (d.getFullYear()-1911)+"."+("0"+(d.getMonth()+1)).slice(-2)+"."+("0"+d.getDate()).slice(-2)}
-function loadPrice(){var P=S_pr();P.err="";return api({action:"priceList"}).then(function(j){if(!j.ok)throw new Error(j.error||"讀取失敗");
+function pExt(r){return String(r[PI.id]).indexOf("X-")===0}
+function loadPrice(){var P=S_pr();P.err="";return api({action:"priceList"}).then(function(j){if(!j.ok)throw new Error(j.error||"讀取失敗");P.ext=j.ext||null;
   P.rows=(j.rows||[]).map(function(r){r=r.map(function(v){return v==null?"":v});r.k=pKey(r[PI.name]);r.t=[r[PI.vendor],r[PI.name],r[PI.mat],r[PI.size],r[PI.std],r[PI.proj]].join(" ").toLowerCase();r.dk=pDateKey(r[PI.date]);r.p=pPrice(r);return r});
 }).then(loadAlias).then(pRekey).catch(function(e){P.err=String(e.message||e)})}
 function pVendors(){return (S_pr().rows||[]).map(function(r){return String(r[PI.vendor])}).filter(uniq).sort()}
@@ -377,7 +378,7 @@ function pPricePage(){
   var vs=pVendors();
   var tabs='<div class="tabs2">'+[["find","查價格"],["map","品名對照"],["up","上傳報價單"],["log","上傳紀錄"]].map(function(t){return '<button type="button" data-prtab="'+t[0]+'" class="'+(P.tab===t[0]?"on":"")+'">'+t[1]+'</button>'}).join("")+'</div>';
   var body=P.tab==="up"?pUpHtml():P.tab==="log"?pLogHtml():P.tab==="map"?mHtml():pFindHtml();
-  return hero("採購","價目表",["共 "+P.rows.length.toLocaleString()+" 筆價格","廠商 "+vs.length+" 家","只有管理員看得到","原始檔存在雲端硬碟「"+"叫料小幫手_報價單」"])+'<div class="content"><div class="panel">'+tabs+body+'</div></div>';
+  return hero("採購","價目表",["共 "+P.rows.length.toLocaleString()+" 筆價格","廠商 "+vs.length+" 家","只有管理員看得到","原始檔存在雲端硬碟「"+"叫料小幫手_報價單」"].concat(P.ext?["含「"+P.ext.name+"」"+P.ext.n.toLocaleString()+" 筆"]:[]))+'<div class="content"><div class="panel">'+(P.ext&&P.ext.error?'<div class="warn">讀不到「'+esc(P.ext.name)+'」：'+esc(P.ext.error)+'</div>':'')+tabs+body+'</div></div>';
 }
 // 查價格：同一個品名規格放一列，各家廠商的最新價並排，最便宜的標綠色
 function pGroups(){
@@ -408,13 +409,13 @@ function pDetailHtml(k){
   var P=S_pr(),rows=P.rows.filter(function(r){return (r.k||"(空白)")===k}).sort(function(a,b){return b.dk.localeCompare(a.dk)||((a.p==null?1e15:a.p)-(b.p==null?1e15:b.p))});
   if(!rows.length)return "";
   return '<h2>'+esc(pNm(rows[0]))+'</h2><div class="tw" style="max-height:60vh"><table><tr><th>日期</th><th>廠商</th><th class="n">單價</th><th class="n">牌價</th><th class="n">折數</th><th>單位</th><th>來源</th><th></th></tr>'+
-   rows.map(function(r){var src=r[PI.fid]?'<button type="button" class="btn sm" data-prfile="'+esc(r[PI.fid])+'">看原檔</button>':'<small title="原檔在 NAS：05 報價單統計／廠商報價牌價整理">'+esc(r[PI.src]||"")+'</small>';
-     return '<tr><td>'+esc(r.dk||r[PI.date])+'</td><td>'+esc(r[PI.vendor])+'<small>'+esc(r[PI.name])+'</small></td><td class="n"><b>'+pMoney(r.p)+'</b></td><td class="n">'+esc(r[PI.list])+'</td><td class="n">'+esc(r[PI.disc])+'</td><td>'+esc(r[PI.unit])+'</td><td>'+src+(r[PI.note]?'<small>'+esc(r[PI.note])+'</small>':'')+(r[PI.proj]?'<small>'+esc(r[PI.proj])+'</small>':'')+'</td><td><button type="button" class="btn sm danger" data-prdel1="'+esc(r[PI.id])+'">刪</button></td></tr>'}).join("")+
-   '</table></div><p style="font-size:12px;color:var(--mu);margin:8px 0 0">沒有「看原檔」按鈕的，是從「廠商報價牌價總表」匯入的資料，原檔在 NAS「05 報價單統計／廠商報價牌價整理」。要改數字可以直接到試算表「價目表」分頁改。</p><div class="actions"><button type="button" class="btn" data-prx="1">關閉</button></div>';
+   rows.map(function(r){var ex=pExt(r),src=ex?'<small>'+esc(r[PI.src])+'（對帳單）</small>':r[PI.fid]?'<button type="button" class="btn sm" data-prfile="'+esc(r[PI.fid])+'">看原檔</button>':'<small title="原檔在 NAS：05 報價單統計／廠商報價牌價整理">'+esc(r[PI.src]||"")+'</small>';
+     return '<tr><td>'+esc(r.dk||r[PI.date])+'</td><td>'+esc(r[PI.vendor])+'<small>'+esc(r[PI.name])+'</small></td><td class="n"><b>'+pMoney(r.p)+'</b></td><td class="n">'+esc(r[PI.list])+'</td><td class="n">'+esc(r[PI.disc])+'</td><td>'+esc(r[PI.unit])+'</td><td>'+src+(r[PI.note]?'<small>'+esc(r[PI.note])+'</small>':'')+(r[PI.proj]?'<small>'+esc(r[PI.proj])+'</small>':'')+'</td><td>'+(ex?'':'<button type="button" class="btn sm danger" data-prdel1="'+esc(r[PI.id])+'">刪</button>')+'</td></tr>'}).join("")+
+   '</table></div><p style="font-size:12px;color:var(--mu);margin:8px 0 0">沒有「看原檔」按鈕的，是從「廠商報價牌價總表」匯入的資料，原檔在 NAS「05 報價單統計／廠商報價牌價整理」。要改數字可以直接到試算表「價目表」分頁改。標「（對帳單）」的來自您的「各廠商品項比價表」，要改請直接改那份試算表。</p><div class="actions"><button type="button" class="btn" data-prx="1">關閉</button></div>';
 }
 function pOpenDlg(html){var h=$("prDlg");if(!h){h=document.createElement("div");h.id="prDlg";document.body.appendChild(h)}h.innerHTML=html?'<div class="dlg-bg" data-prx="1"></div><div class="dlg" role="dialog" style="width:min(980px,calc(100vw - 32px))">'+html+'</div>':""}
 // 上傳紀錄：同一次上傳（同來源檔＋同上傳時間）算一批
-function pBatches(){var b={},o=[];(S_pr().rows||[]).forEach(function(r){var k=r[PI.at]+"|"+r[PI.src]+"|"+r[PI.fid];if(!b[k]){b[k]={k:k,at:r[PI.at],by:r[PI.by],src:r[PI.src],fid:r[PI.fid],vendors:[],dates:[],ids:[]};o.push(k)}var x=b[k];x.ids.push(r[PI.id]);if(x.vendors.indexOf(r[PI.vendor])<0)x.vendors.push(r[PI.vendor]);if(x.dates.indexOf(r.dk)<0)x.dates.push(r.dk)});
+function pBatches(){var b={},o=[];(S_pr().rows||[]).forEach(function(r){if(pExt(r))return;var k=r[PI.at]+"|"+r[PI.src]+"|"+r[PI.fid];if(!b[k]){b[k]={k:k,at:r[PI.at],by:r[PI.by],src:r[PI.src],fid:r[PI.fid],vendors:[],dates:[],ids:[]};o.push(k)}var x=b[k];x.ids.push(r[PI.id]);if(x.vendors.indexOf(r[PI.vendor])<0)x.vendors.push(r[PI.vendor]);if(x.dates.indexOf(r.dk)<0)x.dates.push(r.dk)});
   return o.map(function(k){return b[k]}).sort(function(a,b){return String(b.at).localeCompare(String(a.at))})}
 function pLogHtml(){var bs=pBatches().slice(0,400);
   if(!bs.length)return '<div class="empty">還沒有上傳紀錄</div>';

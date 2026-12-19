@@ -1205,12 +1205,46 @@ function priceFolder_(vendor, date) {
   var y = (String(date || "").match(/^\d{2,3}/) || [String(new Date().getFullYear() - 1911)])[0];
   return get(get(get(null, PRICE_ROOT), vendor || "未填廠商"), y + "年");
 }
+// 羿萱自己整理的「各廠商品項比價表」（從對帳單整理的實際進價）。每次打開價目表都直接讀最新的，只讀不改。
+// 讀「比價總表」分頁，靠第一列標題找欄位，所以欄位順序可以變，但標題名稱和分頁名稱不要改。
+var PRICE_EXT_ID = "1GD1TsCIZmtWWoM45ybbpsuI9kueO7hhaUGkmjcYuGlU";
+var PRICE_EXT_NAME = "各廠商品項比價表";
+var PRICE_EXT_TAB = "比價總表";
+function priceExtRows_() {
+  try {
+    var sh = SpreadsheetApp.openById(PRICE_EXT_ID).getSheetByName(PRICE_EXT_TAB);
+    if (!sh) return { rows: [], error: "找不到「" + PRICE_EXT_TAB + "」分頁" };
+    var v = sh.getDataRange().getValues();
+    if (v.length < 2) return { rows: [], error: "" };
+    var head = v[0].map(function (h) { return String(h).replace(/\s/g, ""); });
+    var col = function (name) { return head.indexOf(name); };
+    var c = { name: col("品名規格"), unit: col("單位"), vendor: col("廠商"), n: col("購買次數"), lo: col("最低單價"), hi: col("最高單價"), last: col("最近單價"), month: col("最近月份") };
+    if (c.name < 0 || c.vendor < 0 || c.last < 0) return { rows: [], error: "「" + PRICE_EXT_TAB + "」第一列要有「品名規格」「廠商」「最近單價」" };
+    var get = function (r, i) { return i < 0 ? "" : r[i]; };
+    var out = [];
+    for (var i = 1; i < v.length; i++) {
+      var r = v[i], name = String(get(r, c.name)).trim(), vendor = String(get(r, c.vendor)).trim(), p = get(r, c.last);
+      if (!name || !vendor || String(p).trim() === "") continue;
+      var m = get(r, c.month);
+      if (m instanceof Date) m = (m.getFullYear() - 1911) + "/" + ("0" + (m.getMonth() + 1)).slice(-2);
+      var note = [];
+      if (String(get(r, c.lo)) !== "" && String(get(r, c.hi)) !== "" && String(get(r, c.lo)) !== String(get(r, c.hi))) note.push("最低 " + get(r, c.lo) + "／最高 " + get(r, c.hi));
+      if (String(get(r, c.n)) !== "") note.push("買過 " + get(r, c.n) + " 次");
+      out.push(["X-" + i, vendor, String(m || ""), name, "", "", "", String(get(r, c.unit) || ""), p, "", "", "", PRICE_EXT_NAME, "", note.join("・"), "", ""]);
+    }
+    return { rows: out, error: "" };
+  } catch (e) {
+    return { rows: [], error: String(e.message || e) };
+  }
+}
 function price_(body, who) {
   var sh = priceSheet_(), now = Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm");
   if (body.action === "priceList") {
-    return { ok: true, head: PRICE_HEAD, rows: priceRows_(sh).filter(function (r) { return r[0]; }).map(function (r) {
+    var own = priceRows_(sh).filter(function (r) { return r[0]; }).map(function (r) {
       return r.map(function (v) { return v instanceof Date ? Utilities.formatDate(v, "Asia/Taipei", "yyyy-MM-dd HH:mm") : v; });
-    }) };
+    });
+    var ext = priceExtRows_();
+    return { ok: true, head: PRICE_HEAD, rows: own.concat(ext.rows), ext: { n: ext.rows.length, error: ext.error, name: PRICE_EXT_NAME } };
   }
   if (body.action === "priceFile") {
     var data = String(body.data || "");
