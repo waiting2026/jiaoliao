@@ -1213,7 +1213,33 @@ var PRICE_EXT_TAB = "比價總表";
 // 優先從「逐筆明細」＋「手動補登」自己算（每家廠商 × 品名：最低／最高／最近單價），所以改這兩個分頁或「疑似誤判」的決定都會同步。
 // 逐筆明細「納入查詢」寫「排除」的不算；疑似誤判「你的決定」寫「排除」的不算，寫「修正」會照建議改單價。
 // 找不到逐筆明細時，才改讀「比價總表」。
+// 算好的結果先存在快取；比價表有改（雲端硬碟的「上次修改時間」變了）就重算，所以還是會同步，只是沒改時打開比較快。
 function priceExtRows_() {
+  var cache = CacheService.getScriptCache(), stamp = "";
+  try { stamp = String(DriveApp.getFileById(PRICE_EXT_ID).getLastUpdated().getTime()); } catch (e) {}
+  if (stamp) {
+    try {
+      var meta = JSON.parse(cache.get("pext_meta") || "null");
+      if (meta && meta.stamp === stamp) {
+        var keys = []; for (var i = 0; i < meta.n; i++) keys.push("pext_" + i);
+        var got = cache.getAll(keys), parts = [];
+        for (var k = 0; k < keys.length; k++) { if (got[keys[k]] == null) { parts = null; break; } parts.push(got[keys[k]]); }
+        if (parts) return { rows: JSON.parse(parts.join("")), error: "" };
+      }
+    } catch (e) {}
+  }
+  var res = priceExtCompute_();
+  if (stamp && !res.error) {
+    try {
+      var txt = JSON.stringify(res.rows), put = {}, n = 0;
+      for (var p = 0; p < txt.length; p += 30000) put["pext_" + (n++)] = txt.slice(p, p + 30000);
+      cache.putAll(put, 21600);
+      cache.put("pext_meta", JSON.stringify({ stamp: stamp, n: n }), 21600);
+    } catch (e) {}
+  }
+  return res;
+}
+function priceExtCompute_() {
   try {
     var book = SpreadsheetApp.openById(PRICE_EXT_ID), det = priceExtTab_(book, "逐筆明細");
     if (det) return priceExtFromDetail_(book, det);
