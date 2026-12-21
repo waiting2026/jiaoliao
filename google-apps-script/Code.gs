@@ -1213,31 +1213,94 @@ var PRICE_EXT_TAB = "比價總表";
 // 優先從「逐筆明細」＋「手動補登」自己算（每家廠商 × 品名：最低／最高／最近單價），所以改這兩個分頁或「疑似誤判」的決定都會同步。
 // 逐筆明細「納入查詢」寫「排除」的不算；疑似誤判「你的決定」寫「排除」的不算，寫「修正」會照建議改單價。
 // 找不到逐筆明細時，才改讀「比價總表」。
-// 算好的結果先存在快取；比價表有改（雲端硬碟的「上次修改時間」變了）就重算，所以還是會同步，只是沒改時打開比較快。
-function priceExtRows_() {
-  var cache = CacheService.getScriptCache(), stamp = "";
-  try { stamp = String(DriveApp.getFileById(PRICE_EXT_ID).getLastUpdated().getTime()); } catch (e) {}
-  if (stamp) {
+// 從逐筆明細算一次要一分多鐘，所以改成「事先算好」：
+// 每 30 分鐘自動檢查一次（觸發條件 priceExtRefresh，第一次打開價目表時會自己裝好），比價表有改（雲端硬碟的「上次修改時間」變了）才重算，
+// 算好的存在快取和雲端硬碟「叫料小幫手_報價單」資料夾裡的「比價表算好的.json.gz」。大家打開價目表都直接拿算好的，最多晚 30 分鐘同步（Gmail 帳號的觸發條件每天總共只能跑 90 分鐘，算一次要一分多鐘，所以不能太頻繁）。
+// 送到網頁的格式是精簡版（每筆只有：廠商、月份、品名、單位、單價、工地、備註），網頁再自己展開，資料量小很多。
+var PEXT_FILE = "比價表算好的.json.gz";
+function priceExtCompact_(r) { return [r[1], r[2], r[3], r[7], r[8], r[11], r[14]]; }
+function priceExtStamp_() { try { return String(DriveApp.getFileById(PRICE_EXT_ID).getLastUpdated().getTime()); } catch (e) { return ""; } }
+function priceExtLoad_() {
+  var cache = CacheService.getScriptCache(), gz = null;
+  try {
+    var meta = JSON.parse(cache.get("pextc_meta") || "null");
+    if (meta) {
+      var keys = []; for (var i = 0; i < meta.n; i++) keys.push("pextc_" + i);
+      var got = cache.getAll(keys), parts = [];
+      for (var k = 0; k < keys.length; k++) { if (got[keys[k]] == null) { parts = null; break; } parts.push(got[keys[k]]); }
+      if (parts) gz = Utilities.newBlob(Utilities.base64Decode(parts.join("")), "application/x-gzip");
+    }
+  } catch (e) { gz = null; }
+  var fromFile = false;
+  if (!gz) {
     try {
-      var meta = JSON.parse(cache.get("pext_meta") || "null");
-      if (meta && meta.stamp === stamp) {
-        var keys = []; for (var i = 0; i < meta.n; i++) keys.push("pext_" + i);
-        var got = cache.getAll(keys), parts = [];
-        for (var k = 0; k < keys.length; k++) { if (got[keys[k]] == null) { parts = null; break; } parts.push(got[keys[k]]); }
-        if (parts) return { rows: JSON.parse(parts.join("")), error: "" };
-      }
-    } catch (e) {}
+      var fid = PropertiesService.getScriptProperties().getProperty("PEXT_FILE_ID");
+      if (fid) { gz = DriveApp.getFileById(fid).getBlob(); gz.setContentType("application/x-gzip"); fromFile = true; }
+    } catch (e) { gz = null; }
   }
+  if (!gz) return null;
+  try {
+    var data = JSON.parse(Utilities.ungzip(gz).getDataAsString("UTF-8"));
+    if (fromFile) priceExtCachePut_(gz);
+    return data;
+  } catch (e) { return null; }
+}
+function priceExtCachePut_(gz) {
+  try {
+    var txt = Utilities.base64Encode(gz.getBytes()), put = {}, n = 0, cache = CacheService.getScriptCache();
+    for (var p = 0; p < txt.length; p += 90000) put["pextc_" + (n++)] = txt.slice(p, p + 90000);
+    cache.putAll(put, 21600);
+    cache.put("pextc_meta", JSON.stringify({ n: n }), 21600);
+  } catch (e) {}
+}
+function priceExtSave_(rows, stamp) {
+  var data = { stamp: stamp, at: Utilities.formatDate(new Date(), "Asia/Taipei", "yyyy-MM-dd HH:mm"), rows: rows.map(priceExtCompact_) };
+  var gz = Utilities.gzip(Utilities.newBlob(JSON.stringify(data), "application/json", PEXT_FILE + ".json"), PEXT_FILE);
+  priceExtCachePut_(gz);
+  var props = PropertiesService.getScriptProperties();
+  try {
+    var fid = props.getProperty("PEXT_FILE_ID"), f = null;
+    if (fid) { try { f = DriveApp.getFileById(fid); if (f.isTrashed()) f = null; } catch (e) { f = null; } }
+    if (f) Drive_setContent_(f, gz);
+    else { f = priceFolder_root_().createFile(gz); props.setProperty("PEXT_FILE_ID", f.getId()); }
+  } catch (e) {}
+  if (stamp) props.setProperty("PEXT_STAMP", stamp);
+  return data;
+}
+function priceFolder_root_() { var it = DriveApp.getFoldersByName(PRICE_ROOT); return it.hasNext() ? it.next() : DriveApp.createFolder(PRICE_ROOT); }
+// 雲端硬碟檔案換內容（DriveApp 只能直接寫文字，所以用 Drive API 上傳二進位）
+function Drive_setContent_(f, blob) {
+  var r = UrlFetchApp.fetch("https://www.googleapis.com/upload/drive/v3/files/" + f.getId() + "?uploadType=media", {
+    method: "patch", contentType: "application/x-gzip", payload: blob.getBytes(),
+    headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
+  });
+  if (r.getResponseCode() >= 300) throw new Error("更新檔案失敗 " + r.getResponseCode());
+}
+// 觸發條件每 30 分鐘跑一次：比價表有改才重算
+function priceExtRefresh() {
+  var stamp = priceExtStamp_(), props = PropertiesService.getScriptProperties();
+  if (stamp && props.getProperty("PEXT_STAMP") === stamp && props.getProperty("PEXT_FILE_ID")) return;
   var res = priceExtCompute_();
-  if (stamp && !res.error) {
-    try {
-      var txt = JSON.stringify(res.rows), put = {}, n = 0;
-      for (var p = 0; p < txt.length; p += 30000) put["pext_" + (n++)] = txt.slice(p, p + 30000);
-      cache.putAll(put, 21600);
-      cache.put("pext_meta", JSON.stringify({ stamp: stamp, n: n }), 21600);
-    } catch (e) {}
-  }
-  return res;
+  if (!res.error) priceExtSave_(res.rows, stamp);
+}
+function priceExtEnsureTrigger_() {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty("PEXT_TRIG")) return;
+  try {
+    var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === "priceExtRefresh"; });
+    if (!has) ScriptApp.newTrigger("priceExtRefresh").timeBased().everyMinutes(30).create();
+    props.setProperty("PEXT_TRIG", "1");
+  } catch (e) {}
+}
+// 拿算好的（精簡格式）；完全沒有算過才當場算（第一次會比較久）
+function priceExtRows_() {
+  priceExtEnsureTrigger_();
+  var d = priceExtLoad_();
+  if (d) return { rows: d.rows, error: "", at: d.at };
+  var stamp = priceExtStamp_(), res = priceExtCompute_();
+  if (res.error) return { rows: [], error: res.error, at: "" };
+  d = priceExtSave_(res.rows, stamp);
+  return { rows: d.rows, error: "", at: d.at };
 }
 function priceExtCompute_() {
   try {
@@ -1352,7 +1415,8 @@ function price_(body, who) {
       return r.map(function (v) { return v instanceof Date ? Utilities.formatDate(v, "Asia/Taipei", "yyyy-MM-dd HH:mm") : v; });
     });
     var ext = priceExtRows_();
-    return { ok: true, head: PRICE_HEAD, rows: own.concat(ext.rows), ext: { n: ext.rows.length, error: ext.error, name: PRICE_EXT_NAME } };
+    // extc：比價表的精簡格式 [廠商, 月份, 品名, 單位, 單價, 工地, 備註]，網頁自己展開
+    return { ok: true, head: PRICE_HEAD, rows: own, extc: ext.rows, ext: { n: ext.rows.length, error: ext.error, name: PRICE_EXT_NAME, at: ext.at } };
   }
   if (body.action === "priceFile") {
     var data = String(body.data || "");
