@@ -367,9 +367,31 @@ function pKey(s){return String(s||"").toLowerCase().replace(/[\s　()（）]/g,"
 function pDateKey(s){var m=String(s||"").match(/(\d{2,4})\D(\d{1,2})(?:\D(\d{1,2}))?/);if(!m)return "";var y=+m[1];if(y>1900)y-=1911;return ("00"+y).slice(-3)+"."+("0"+m[2]).slice(-2)+(m[3]?"."+("0"+m[3]).slice(-2):"")}
 function rocToday(){var d=new Date();return (d.getFullYear()-1911)+"."+("0"+(d.getMonth()+1)).slice(-2)+"."+("0"+d.getDate()).slice(-2)}
 function pExt(r){return String(r[PI.id]).indexOf("X-")===0}
-function loadPrice(){var P=S_pr();P.err="";return api({action:"priceList"}).then(function(j){if(!j.ok)throw new Error(j.error||"讀取失敗");P.ext=j.ext||null;
-  P.rows=(j.rows||[]).map(function(r){r=r.map(function(v){return v==null?"":v});r.k=pKey(r[PI.name]);r.t=[r[PI.vendor],r[PI.name],r[PI.mat],r[PI.size],r[PI.std],r[PI.proj]].join(" ").toLowerCase();r.dk=pDateKey(r[PI.date]);r.p=pPrice(r);return r});
-}).then(loadAlias).then(pRekey).catch(function(e){P.err=String(e.message||e)})}
+// 價目表資料很大（四萬多筆），後台每次要算很久。所以讀到的結果會存在這台電腦（IndexedDB），
+// 下次打開先顯示存的，同時在背景跟後台拿最新的，拿到再換上去。新增、修改、刪除後還是會直接重讀最新的。
+var PDB="jl_price",PDB_KEY="list";
+function pDb(){return new Promise(function(ok,no){try{var q=indexedDB.open(PDB,1);q.onupgradeneeded=function(){q.result.createObjectStore("kv")};q.onsuccess=function(){ok(q.result)};q.onerror=function(){no(q.error)}}catch(e){no(e)}})}
+function pCacheGet(){return pDb().then(function(db){return new Promise(function(ok){var q=db.transaction("kv").objectStore("kv").get(PDB_KEY);q.onsuccess=function(){ok(q.result||null)};q.onerror=function(){ok(null)}})}).catch(function(){return null})}
+function pCacheSet(v){return pDb().then(function(db){db.transaction("kv","readwrite").objectStore("kv").put(v,PDB_KEY)}).catch(function(){})}
+// 後台新版本把比價表送成精簡格式 extc：[廠商, 月份, 品名, 單位, 單價, 工地, 備註]，這裡展開成價目表的一列
+function pExpand(j){var nm=(j.ext&&j.ext.name)||"各廠商品項比價表";return (j.rows||[]).concat((j.extc||[]).map(function(c,i){var r=[];for(var k=0;k<17;k++)r.push("");
+  r[PI.id]="X-"+(i+1);r[PI.vendor]=c[0];r[PI.date]=c[1];r[PI.name]=c[2];r[PI.unit]=c[3];r[PI.price]=c[4];r[PI.proj]=c[5];r[PI.src]=nm;r[PI.note]=c[6];return r}))}
+function pApply(j){var P=S_pr();P.ext=j.ext||null;
+  P.rows=pExpand(j).map(function(r){r=r.map(function(v){return v==null?"":v});r.k=pKey(r[PI.name]);r.t=[r[PI.vendor],r[PI.name],r[PI.mat],r[PI.size],r[PI.std],r[PI.proj]].join(" ").toLowerCase();r.dk=pDateKey(r[PI.date]);r.p=pPrice(r);return r});pRekey()}
+function pFetch(){return Promise.all([api({action:"priceList"}),loadAlias()]).then(function(a){var j=a[0];if(!j.ok)throw new Error(j.error||"讀取失敗");
+  pCacheSet({at:Date.now(),who:cfg().who||"",ext:j.ext||null,rows:j.rows||[],extc:j.extc||null});return j})}
+function pStaleTxt(){var P=S_pr();if(!P.stale)return [];var d=new Date(P.stale);return ["先顯示 "+(d.getMonth()+1)+"/"+d.getDate()+" "+("0"+d.getHours()).slice(-2)+":"+("0"+d.getMinutes()).slice(-2)+" 存的資料，"+(P.bg?"正在背景更新…":"更新失敗，重新整理再試")]}
+function pRefreshed(){var tag=document.activeElement&&document.activeElement.tagName;
+  if(/^(price|pcmp|cmp)$/.test(S.page)&&!/^(INPUT|TEXTAREA|SELECT)$/.test(tag||""))render();toast("價目表已更新到最新")}
+function loadPrice(){var P=S_pr();P.err="";
+  if(!P.rows)return pCacheGet().then(function(c){
+    if(!c||!c.rows||c.who!==(cfg().who||""))return pFetch().then(function(j){pApply(j);P.stale=0});
+    // 這台電腦有存過：先用存的，背景再跟後台拿最新的
+    P.stale=c.at;P.bg=true;
+    return loadAlias().then(function(){pApply(c);
+      pFetch().then(function(j){pApply(j);P.stale=0;P.bg=false;pRefreshed()}).catch(function(){P.bg=false;if(/^(price|pcmp)$/.test(S.page))render()})});
+  }).catch(function(e){P.err=String(e.message||e)});
+  return pFetch().then(function(j){pApply(j);P.stale=0;P.bg=false}).catch(function(e){P.err=String(e.message||e)})}
 function pVendors(){return (S_pr().rows||[]).map(function(r){return String(r[PI.vendor])}).filter(uniq).sort()}
 function pPricePage(){
   var P=S_pr();
@@ -378,7 +400,7 @@ function pPricePage(){
   var vs=pVendors();
   var tabs='<div class="tabs2">'+[["find","查價格"],["map","品名對照"],["up","上傳報價單"],["log","上傳紀錄"]].map(function(t){return '<button type="button" data-prtab="'+t[0]+'" class="'+(P.tab===t[0]?"on":"")+'">'+t[1]+'</button>'}).join("")+'</div>';
   var body=P.tab==="up"?pUpHtml():P.tab==="log"?pLogHtml():P.tab==="map"?mHtml():pFindHtml();
-  return hero("採購","價目表",["共 "+P.rows.length.toLocaleString()+" 筆價格","廠商 "+vs.length+" 家","只有管理員看得到","原始檔存在雲端硬碟「"+"叫料小幫手_報價單」"].concat(P.ext?["含「"+P.ext.name+"」"+P.ext.n.toLocaleString()+" 筆"]:[]))+'<div class="content"><div class="panel">'+(P.ext&&P.ext.error?'<div class="warn">讀不到「'+esc(P.ext.name)+'」：'+esc(P.ext.error)+'</div>':'')+tabs+body+'</div></div>';
+  return hero("採購","價目表",pStaleTxt().concat(["共 "+P.rows.length.toLocaleString()+" 筆價格","廠商 "+vs.length+" 家","只有管理員看得到","原始檔存在雲端硬碟「"+"叫料小幫手_報價單」"].concat(P.ext?["含「"+P.ext.name+"」"+P.ext.n.toLocaleString()+" 筆"+(P.ext.at?"（"+P.ext.at.slice(5).replace("-","/")+" 算好的）":"")]:[])))+'<div class="content"><div class="panel">'+(P.ext&&P.ext.error?'<div class="warn">讀不到「'+esc(P.ext.name)+'」：'+esc(P.ext.error)+'</div>':'')+tabs+body+'</div></div>';
 }
 // 查價格：同一個品名規格放一列，各家廠商的最新價並排，最便宜的標綠色
 function pGroups(){
@@ -735,7 +757,7 @@ function pCmpPage(){
     '<tr class="cmpsum"><td>合計（未稅）</td><td></td>'+V.map(function(v){return '<td class="n'+(v===cheapV?' lo':'')+'"><b>'+pMoney(r2(M.tot[v]))+'</b><small>'+(M.cnt[v]===M.n?'全部有報':'缺 '+(M.n-M.cnt[v])+' 項')+'</small></td>'}).join("")+'<td></td></tr></table></div>'+
     '<div class="note">每家只取最新一次報價。'+(cheapV?'全部品項都有報價的廠商裡，<b>'+esc(cheapV)+'</b> 合計最便宜（'+pMoney(r2(M.tot[cheapV]))+'）。':'沒有一家廠商每個品項都有報價。')+' 每項都挑最低價的話合計 <b>'+pMoney(r2(M.best))+'</b>'+(M.bestMiss?'（有 '+M.bestMiss+' 項沒有任何報價）':'')+'。價格舊的請先跟廠商確認。</div></div>';
   }
-  return hero("採購","查比價",["從價目表挑品項比價","數量填好會算每家合計","可匯出 Excel 比價表"])+'<div class="content"><div class="cmp2">'+left+right+'</div></div>';
+  return hero("採購","查比價",pStaleTxt().concat(["從價目表挑品項比價","數量填好會算每家合計","可匯出 Excel 比價表"]))+'<div class="content"><div class="cmp2">'+left+right+'</div></div>';
 }
 function C_xls(){var M=C_matrix(),V=M.V;
   var aoa=[["比價表（"+rocToday()+"）"],["品名規格","單位","數量"].concat(V.map(function(v){return v+" 單價"})).concat(V.map(function(v){return v+" 小計"}))];
